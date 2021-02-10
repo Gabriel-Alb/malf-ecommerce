@@ -1,0 +1,82 @@
+{
+  "root": true,
+  "extends": [
+    "eslint:recommended",
+    "plugin:vue/essential"
+  ],
+  "env": {
+    "browser": true,
+    "es2020": true
+  },
+  "parserOptions": {
+    "ecmaVersion": 2020,
+    "sourceType": "module"
+  },
+  "rules": {
+    "semi": [
+      "error",
+      "never"
+    ],
+    "quotes": [
+      "error",
+      "single",
+      {
+        "avoidEscape": true
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "testes/**/*.js"
+      ],
+      "env": {
+        "browser": false,
+        "node": true,
+        "jest": true
+      }
+    },
+    {
+      "files": [
+        "src/**/*.vue",
+        "src/nucleo/roteador/**/*.js",
+        "src/modulos/**/estado/**/*.js",
+        "src/modulos/**/utilitarios/**/*.js",
+        "src/compartilhado/**/*.js"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "**/dados-simulados",
+              "**/dados-simulados/**"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/modulos/**/servicos/**/*.js",
+        "src/dados-simulados/**/*.js"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "**/estado",
+              "**/estado/**",
+              "**/roteador",
+              "**/roteador/**",
+              "**/telas/**",
+              "**/componentes/**",
+              "**/estruturas/**"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
