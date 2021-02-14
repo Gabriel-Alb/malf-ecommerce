@@ -1,0 +1,8 @@
+const caminho = require('path')
+
+module.exports = {
+  config: caminho.join(__dirname, 'src/configuracoes/banco-cli.js'),
+  'models-path': caminho.join(__dirname, 'src/modelos'),
+  'migrations-path': caminho.join(__dirname, 'banco/migracoes'),
+  'seeders-path': caminho.join(__dirname, 'banco/sementes'),
+}

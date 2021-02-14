@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+coverage/
+*.pem
+*.p8
+*.key
