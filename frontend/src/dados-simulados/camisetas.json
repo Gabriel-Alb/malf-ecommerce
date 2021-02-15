@@ -1,0 +1,54 @@
+[
+  {
+    "id": 1,
+    "sku": "TEE-ESS-BR",
+    "cor": "Branco",
+    "quantidades": [
+      8,
+      14,
+      12,
+      8,
+      6,
+      5
+    ],
+    "nome": "Camiseta Make money, not friends",
+    "categoria": "camisetas",
+    "preco": 139,
+    "imagem": "camiseta-branca-estampada.jpg",
+    "textoAlternativoImagem": "Camiseta branca com ilustração em traço escuro e a frase Make Money Not Friends no peito",
+    "destaque": true,
+    "descricao": "Camiseta branca de algodão com gola redonda, mangas curtas, modelagem tradicional e estampa em traço escuro centralizada no peito.",
+    "caracteristicas": [
+      "Algodão",
+      "Gola redonda",
+      "Mangas curtas",
+      "Modelagem tradicional"
+    ]
+  },
+  {
+    "id": 2,
+    "sku": "TEE-ESS-PT",
+    "cor": "Preto",
+    "quantidades": [
+      9,
+      16,
+      15,
+      9,
+      7,
+      6
+    ],
+    "nome": "Camiseta básica preta",
+    "categoria": "camisetas",
+    "preco": 149,
+    "imagem": "camiseta-preta-estampada.jpg",
+    "textoAlternativoImagem": "Camiseta preta com as letras brancas sobrepostas M, A, L e F no peito",
+    "destaque": true,
+    "descricao": "Camiseta preta de algodão com gola redonda, mangas curtas, modelagem tradicional e estampa MALF centralizada no peito.",
+    "caracteristicas": [
+      "Algodão",
+      "Gola redonda",
+      "Mangas curtas",
+      "Modelagem tradicional"
+    ]
+  }
+]

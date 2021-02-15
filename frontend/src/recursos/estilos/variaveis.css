@@ -1,0 +1,27 @@
+:root {
+  --cor-preta: #000000;
+  --cor-branca: #ffffff;
+  --cor-clara: #f5f5f5;
+  --cor-escura: #333333;
+  --cor-borda: #00000026;
+  --familia-tipografica: Arial, Helvetica, sans-serif;
+  --espaco-1: 4px;
+  --espaco-2: 8px;
+  --espaco-3: 12px;
+  --espaco-4: 16px;
+  --espaco-5: 24px;
+  --espaco-6: 32px;
+  --espaco-7: 48px;
+  --espaco-8: 64px;
+  --espaco-9: 80px;
+  --margem-lateral-pagina: 48px;
+  --largura-conteudo: 1440px;
+}
+
+@media (max-width: 900px) {
+  :root { --margem-lateral-pagina: 32px; }
+}
+
+@media (max-width: 600px) {
+  :root { --margem-lateral-pagina: 20px; }
+}
