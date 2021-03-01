@@ -1,0 +1,163 @@
+.estrutura-administrativa {
+  --largura-barra-lateral-administrativa: 244px;
+  --divisoria-administrativa: #e0e0de;
+  min-height: 100vh;
+  background: #f6f6f5;
+}
+
+.barra-lateral-administrativa {
+  position: fixed;
+  z-index: 20;
+  inset: 0 auto 0 0;
+  width: var(--largura-barra-lateral-administrativa);
+  overflow-y: auto;
+  background: #151515;
+  color: #fff;
+  padding: 26px 15px 14px;
+}
+
+.marca-administracao {
+  padding: 1px 13px 26px;
+  border-bottom: 1px solid #3b3b3b;
+}
+.marca-administracao p, .funcao-perfil-administrativo { color: #b8b8b8; }
+.navegacao-administrativa { margin-top: 17px; }
+.link-navegacao-administrativa {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 43px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #d4d4d4;
+  font-size: 14px;
+  text-align: left;
+}
+.link-navegacao-administrativa svg { flex: none; }
+.link-navegacao-administrativa:hover { color: #fff; background: #252525; }
+.link-navegacao-administrativa--ativo {
+  color: #fff;
+  background: #303030;
+  border-left-color: #f5f5f5;
+}
+.link-loja { margin-top: 14px; }
+.contador-nao-lidas {
+  padding: 1px 6px;
+  background: #e9e9e9;
+  color: #151515;
+  font-size: 11px;
+  font-weight: 700;
+}
+.perfil-administrativo { padding-top: 24px; }
+.icone-perfil-administrativo {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 1px solid #4d4d4d;
+  color: #e5e5e5;
+}
+.conteudo-administrativo {
+  margin-left: var(--largura-barra-lateral-administrativa);
+  padding: clamp(24px, 4vw, 56px);
+  min-width: 0;
+}
+.conteudo-administrativo:focus { outline: none; }
+.conteudo-administrativo > * { max-width: 1400px; margin-inline: auto; }
+.conteudo-administrativo .titulo-pagina { font-size: clamp(30px, 4vw, 42px); }
+.barra-administrativa-movel, .fundo-menu-administrativo { display: none; }
+
+.painel-administrativo { background: #fff; border: 1px solid var(--divisoria-administrativa, #e0e0de); }
+.tabela-administrativa { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
+.tabela-administrativa th, .tabela-administrativa td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--divisoria-administrativa, #e0e0de);
+  text-align: left;
+}
+.tabela-administrativa th { color: #505050; background: #fafafa; font-size: 12px; font-weight: 600; }
+.tabela-administrativa tbody tr:last-child td { border-bottom: 0; }
+.indicador-administrativo {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  padding: 2px 7px;
+  background: #eee;
+  color: #383838;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.indicador-administrativo--sucesso { background: #eaf2eb; color: #245438; }
+.indicador-administrativo--aviso { background: #f8f0df; color: #6f4c19; }
+.indicador-administrativo--perigo { background: #f8eaea; color: #842c2c; }
+.rotulo-administrativo { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.erro-campo-administrativo { margin-top: 4px; color: #962626; font-size: 13px; }
+.estrutura-administrativa .campo-formulario[aria-invalid='true'] { border-color: #962626; }
+
+@media (max-width: 767px) {
+  .barra-administrativa-movel {
+    position: sticky;
+    top: 0;
+    z-index: 21;
+    display: grid;
+    grid-template-columns: 44px 1fr 44px;
+    align-items: center;
+    justify-items: center;
+    min-height: 56px;
+    padding: 0 12px;
+    background: #151515;
+    color: #fff;
+  }
+  .botao-menu-administrativo {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    background: transparent;
+    border: 0;
+  }
+  .ponto-notificacao-movel { position: absolute; top: 10px; right: 11px; width: 6px; height: 6px; background: #fff; }
+  .barra-lateral-administrativa { top: 56px; width: min(284px, 85vw); visibility: hidden; transform: translateX(-100%); }
+  .barra-lateral-administrativa--aberta { visibility: visible; transform: translateX(0); }
+  .marca-administracao { display: none; }
+  .navegacao-administrativa { margin-top: 0; }
+  .fundo-menu-administrativo { display: block; position: fixed; z-index: 19; inset: 56px 0 0; background: #0006; }
+  .conteudo-administrativo { margin-left: 0; padding: 24px 16px 32px; }
+}
+.cabecalho-pagina-administrativa {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  margin-bottom: 24px;
+}
+.titulo-secao-administrativa { font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -0.02em; }
+.cabecalho-painel-administrativo {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--divisoria-administrativa);
+}
+.mensagem-administrativa { background: #eaf2eb; color: #245438; padding: 9px 12px; font-size: 14px; }
+.estado-vazio-administrativo { color: #505050; padding: 22px 16px; font-size: 14px; }
+.link-administrativo {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+}
+.link-administrativo:hover { color: #565656; }
+.remover-administrativo { color: #842c2c; }
+.miniatura-administrativa { width: 40px; height: 50px; flex: none; object-fit: cover; background: #f5f5f5; }
+.acoes-linha-administrativa { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; }
+.linha-lista-administrativa { padding: 12px 16px; border-bottom: 1px solid var(--divisoria-administrativa); }
+.linha-lista-administrativa:last-child { border-bottom: 0; }

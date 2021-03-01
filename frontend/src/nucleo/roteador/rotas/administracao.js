@@ -1,0 +1,101 @@
+function carregarFormularioProduto() {
+  return import(
+    "@/modulos/produtos/telas/TelaFormularioProdutoAdministrativo.vue"
+  );
+}
+
+export default {
+  path: "/administracao",
+  alias: "/admin",
+  component: () =>
+    import("@/modulos/administracao/estruturas/EstruturaAdministrativa.vue"),
+  meta: { administracao: true },
+  children: [
+    {
+      path: "",
+      name: "visao-geral-administrativa",
+      component: () =>
+        import(
+          "@/modulos/administracao/telas/TelaVisaoGeralAdministrativa.vue"
+        ),
+      meta: { titulo: "Visão geral — MALF" },
+    },
+    {
+      path: "produtos",
+      name: "produtos-administrativos",
+      component: () =>
+        import("@/modulos/produtos/telas/TelaProdutosAdministrativos.vue"),
+      meta: { titulo: "Produtos cadastrados — MALF" },
+    },
+    {
+      path: "produtos/adicionar",
+      name: "adicionar-produto",
+      component: carregarFormularioProduto,
+      meta: { titulo: "Adicionar produto — MALF" },
+    },
+    {
+      path: "produtos/:id",
+      name: "detalhes-produto-administrativo",
+      component: () =>
+        import(
+          "@/modulos/produtos/telas/TelaDetalhesProdutoAdministrativo.vue"
+        ),
+      meta: {
+        titulo: "Detalhes do produto — MALF",
+        colecao: "produtos",
+        navegacao: "produtos-administrativos",
+      },
+    },
+    {
+      path: "produtos/:id/editar",
+      name: "editar-produto",
+      component: carregarFormularioProduto,
+      meta: {
+        titulo: "Editar produto — MALF",
+        colecao: "produtos",
+        navegacao: "produtos-administrativos",
+      },
+    },
+    {
+      path: "categorias",
+      name: "categorias-administrativas",
+      component: () =>
+        import("@/modulos/categorias/telas/TelaCategoriasAdministrativas.vue"),
+      meta: { titulo: "Categorias — MALF" },
+    },
+    {
+      path: "cupons",
+      name: "cupons-administrativos",
+      component: () =>
+        import("@/modulos/cupons/telas/TelaCuponsAdministrativos.vue"),
+      meta: { titulo: "Cupons — MALF" },
+    },
+    {
+      path: "pedidos",
+      name: "pedidos-administrativos",
+      component: () =>
+        import("@/modulos/pedidos/telas/TelaPedidosAdministrativos.vue"),
+      meta: { titulo: "Vendas e pedidos — MALF" },
+    },
+    {
+      path: "pedidos/:id",
+      name: "detalhes-pedido",
+      component: () =>
+        import("@/modulos/pedidos/telas/TelaDetalhesPedidoAdministrativo.vue"),
+      meta: {
+        titulo: "Detalhes do pedido — MALF",
+        colecao: "pedidos",
+        navegacao: "pedidos-administrativos",
+      },
+    },
+    {
+      path: "notificacoes",
+      name: "notificacoes-administrativas",
+      component: () =>
+        import(
+          "@/modulos/notificacoes/telas/TelaNotificacoesAdministrativas.vue"
+        ),
+      meta: { titulo: "Notificações — MALF" },
+    },
+  ],
+};
