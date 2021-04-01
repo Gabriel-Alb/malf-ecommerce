@@ -1,0 +1,816 @@
+const { criarServicoEmails, TIPOS_EMAIL } = require("./notificacoes-email");
+const { createHash, randomBytes } = require("crypto");
+const { Op } = require("sequelize");
+const ErroAplicacao = require("../utilitarios/erros");
+const { bloquearEstoque, movimentarReservado } = require("./estoque");
+const {
+  criarMercadoPago,
+  idNumerico,
+  idPreferencia,
+  indisponivel,
+  PROVEDOR,
+} = require("./mercado-pago");
+
+const criarServicoNotificacoes = require("./notificacoes-pagamento");
+const {
+  criarServicoPreferencias,
+  itensPreferencia,
+  enderecoDaPreferencia,
+  RETORNOS,
+} = require("./preferencias-pagamento");
+const {
+  estadoFinanceiro,
+  foraDeOrdem,
+  ESTADOS_COM_RECEBIMENTO,
+} = require("./estado-pagamento");
+
+const ESTADOS_COM_REPETICAO = ["pendente", "recusado", "cancelado", "expirado"];
+const PERIODO_CONFERENCIA = 180 * 24 * 60 * 60 * 1000;
+const LOTE = 50;
+const WEBHOOK = "/pagamentos/notificacoes/mercado-pago";
+const faltouPedido = () =>
+  new ErroAplicacao(404, "recurso-inexistente", "Pedido não encontrado.");
+const conflito = (codigo, mensagem) => new ErroAplicacao(409, codigo, mensagem);
+const chave = (...dados) =>
+  createHash("sha256").update(JSON.stringify(dados)).digest("hex");
+const data = (valor) =>
+  typeof valor === "string" && Number.isFinite(Date.parse(valor))
+    ? new Date(valor)
+    : null;
+const referenciaValida = (valor) =>
+  typeof valor === "string" && /^MALF-[a-f0-9]{32}$/.test(valor);
+const rotulo = (valor) =>
+  typeof valor === "string" && /^[a-z0-9_]{1,80}$/.test(valor) ? valor : null;
+
+function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = criarServicoEmails(banco, ambiente)) {
+  const config = ambiente.pagamento || {};
+  const habilitado = Boolean(
+    config.habilitado &&
+    (ambiente.nome === "teste"
+      ? transporte
+      : ambiente.nome === "desenvolvimento" &&
+        !transporte &&
+        /^TEST-[A-Za-z0-9_-]+$/.test(config.token || "")) &&
+    idNumerico(config.conta),
+  );
+  const mercadoPago = criarMercadoPago(config, habilitado && transporte);
+  const {
+    Pedido,
+    ItemPedido,
+    ReservaEstoque,
+    VariacaoProduto,
+    Cupom,
+    Pagamento,
+    EventoPagamento,
+    RegistroAuditoria,
+    Usuario,
+  } = banco.models;
+
+  const notificacoes = criarServicoNotificacoes(
+    EventoPagamento,
+    buscarAviso,
+    aplicar,
+  );
+  const preferencias = criarServicoPreferencias({
+    banco,
+    pedidos,
+    ambiente,
+    mercadoPago,
+    itensDoPedido,
+    auditar,
+  });
+
+  function exigirDisponibilidade() {
+    if (!habilitado) throw indisponivel();
+  }
+
+  function formas() {
+    if (!habilitado) return [];
+    const metodos = [
+      {
+        id: "credito",
+        rotulo: "Cartão de crédito",
+        maximoParcelas: config.parcelas || 1,
+      },
+    ];
+    if (config.pix)
+      metodos.push({ id: "pix", rotulo: "PIX", maximoParcelas: 1 });
+    return metodos;
+  }
+
+  function situacaoCliente(pedido, pagamento, reservas, totalItens) {
+    const podeIniciar =
+      pedido.situacao === "aguardando-pagamento" &&
+      !pagamento.aprovadoEm &&
+      ESTADOS_COM_REPETICAO.includes(pagamento.situacao) &&
+      pagamento.divergencia !== "preferencias-duplicadas" &&
+      !(pagamento.situacao === "pendente" && pagamento.pagamentoExterno) &&
+      reservasValidas(reservas, totalItens);
+    return {
+      situacao: pagamento.situacao,
+      forma: pagamento.forma,
+      disponivel: habilitado,
+      podeIniciar: Boolean(habilitado && podeIniciar),
+      totalCentavos: pedido.totalCentavos,
+      podeReconciliar: habilitado && pagamento.provedor === PROVEDOR,
+      provedor: habilitado || pagamento.provedor ? PROVEDOR : null,
+      ...(pagamento.provedor === PROVEDOR &&
+      !enderecoDaPreferencia(
+        pagamento.enderecoPagamento,
+        pagamento.preferenciaId,
+      )
+        ? { preferenciaEmConferencia: true }
+        : {}),
+      ...(pagamento.divergencia === "preferencias-duplicadas"
+        ? { preferenciaEmAnalise: true }
+        : {}),
+      ...(pedido.situacao === "excecao-financeira" ||
+      (pagamento.aprovadoEm && pagamento.divergencia)
+        ? { emRevisaoFinanceira: true }
+        : {}),
+    };
+  }
+
+  function itensDoPedido(pedidoId, transaction) {
+    return ItemPedido.findAll({
+      where: { pedidoId },
+      transaction,
+      order: [["id", "ASC"]],
+    });
+  }
+
+  function reservasDosItens(itens, transaction, bloquear = false) {
+    return ReservaEstoque.findAll({
+      where: { itemPedidoId: itens.map(({ id }) => id) },
+      order: [["id", "ASC"]],
+      transaction,
+      ...(bloquear ? { lock: transaction.LOCK.UPDATE } : {}),
+    });
+  }
+
+  function reservasValidas(reservas, totalItens = reservas.length) {
+    return (
+      reservas.length > 0 &&
+      reservas.length === totalItens &&
+      reservas.every(
+        (reserva) =>
+          reserva.situacao === "ativa" && reserva.expiraEm > new Date(),
+      )
+    );
+  }
+
+  async function consultar(id, usuarioId) {
+    const pedido = await Pedido.findOne({
+      where: { id, usuarioId },
+      include: ["pagamento", { association: "itens", include: ["reserva"] }],
+    });
+    const pagamento = pedido?.pagamento;
+    if (!pagamento) throw faltouPedido();
+    if (!habilitado && !pagamento.provedor)
+      return {
+        situacao: pagamento.situacao,
+        forma: pagamento.forma,
+        disponivel: false,
+      };
+    const reservas = pedido.itens.map(({ reserva }) => reserva).filter(Boolean);
+    return situacaoCliente(pedido, pagamento, reservas, pedido.itens.length);
+  }
+
+  function auditar(pedido, acao, detalhes, transaction, usuarioId = null) {
+    return RegistroAuditoria.create(
+      {
+        usuarioId,
+        acao,
+        detalhes,
+        tipoRecurso: "pedido",
+        recursoId: String(pedido.id),
+      },
+      { transaction },
+    );
+  }
+
+  async function iniciar(id, usuarioId) {
+    const inicial = await banco.transaction(async (transaction) => {
+      const { pedido, pagamento } = await pedidos.reservarAlteracao(
+        id,
+        usuarioId,
+        transaction,
+      );
+      if (!pagamento) throw faltouPedido();
+      const itens = await itensDoPedido(id, transaction);
+      const reservas = await reservasDosItens(itens, transaction);
+      exigirDisponibilidade();
+      if (
+        !situacaoCliente(pedido, pagamento, reservas, itens.length).podeIniciar
+      ) {
+        throw conflito(
+          "pagamento-nao-permitido",
+          "Este pedido não está disponível para pagamento.",
+        );
+      }
+      const criar = !pagamento.provedor;
+      if (criar) {
+        const expira = Math.min(
+          ...reservas.map(({ expiraEm }) => expiraEm.getTime()),
+        );
+        await pagamento.update(
+          {
+            provedor: PROVEDOR,
+            referenciaExterna: "MALF-" + randomBytes(16).toString("hex"),
+            preferenciaExpiraEm: new Date(expira),
+          },
+          { transaction },
+        );
+        await auditar(
+          pedido,
+          "preferencia-iniciada",
+          {},
+          transaction,
+          usuarioId,
+        );
+      } else if (
+        pagamento.provedor !== PROVEDOR ||
+        !pagamento.preferenciaExpiraEm
+      ) {
+        throw conflito(
+          "pagamento-nao-permitido",
+          "Este pedido possui um pagamento em andamento.",
+        );
+      }
+      return {
+        pedido,
+        pagamento,
+        criar,
+        dados: criar && preferencias.dados(pedido, pagamento, itens),
+      };
+    });
+    const { pedido, pagamento, criar, dados } = inicial;
+    if (criar) await preferencias.criar(id, dados, usuarioId);
+    else if (!(await preferencias.recuperar(pedido, pagamento))) {
+      throw conflito(
+        "preferencia-em-reconciliacao",
+        "A sessão de pagamento está sendo conferida. Tente novamente em instantes.",
+      );
+    }
+    // Releitura depois da API externa, pois o pedido pode ter mudado enquanto a preferência era criada.
+    return banco.transaction(async (transaction) => {
+      const estado = await pedidos.reservarAlteracao(
+        id,
+        usuarioId,
+        transaction,
+      );
+      const itens = await itensDoPedido(id, transaction);
+      const reservas = await reservasDosItens(itens, transaction);
+      const atual = situacaoCliente(estado.pedido, estado.pagamento, reservas);
+      if (
+        !atual.podeIniciar ||
+        !reservasValidas(reservas, itens.length) ||
+        estado.pagamento.preferenciaExpiraEm <= new Date()
+      ) {
+        throw conflito(
+          "pagamento-nao-permitido",
+          "Este pedido não está disponível para pagamento.",
+        );
+      }
+      const endereco = enderecoDaPreferencia(
+        estado.pagamento.enderecoPagamento,
+        estado.pagamento.preferenciaId,
+      );
+      if (!endereco) throw indisponivel();
+      return { ...atual, endereco };
+    });
+  }
+
+  async function buscarDados(id, referenciaEsperada) {
+    const remota = await mercadoPago.consultarPagamento(id);
+    if (!remota || typeof remota !== "object" || Array.isArray(remota))
+      throw indisponivel();
+    const referencia = referenciaEsperada || remota.external_reference;
+    if (!referenciaValida(referencia)) return null;
+    const pagamento = await Pagamento.findOne({
+      where: { provedor: PROVEDOR, referenciaExterna: referencia },
+      include: ["pedido"],
+    });
+    if (!pagamento) return null;
+
+    const motivo = rotulo(remota.status_detail);
+    const { valor, reembolsado, situacao } = estadoFinanceiro(remota, motivo);
+    const forma =
+      remota.payment_method_id === "pix" &&
+      remota.payment_type_id === "bank_transfer"
+        ? "pix"
+        : { credit_card: "credito", ticket: "boleto" }[remota.payment_type_id];
+    const parcelas = forma === "credito" ? remota.installments : 1;
+    const atualizado = data(remota.date_last_updated);
+    const aprovado = data(remota.date_approved);
+
+    let divergencia = null;
+    if (idNumerico(remota.id) !== id) divergencia = "identificador-divergente";
+    else if (idNumerico(remota.collector_id) !== config.conta)
+      divergencia = "conta-divergente";
+    else if (remota.live_mode !== false) divergencia = "ambiente-divergente";
+    else if (remota.external_reference !== referencia)
+      divergencia = "referencia-divergente";
+    else if (remota.currency_id !== "BRL") divergencia = "moeda-divergente";
+    else if (
+      valor !== pagamento.valorCentavos ||
+      valor !== pagamento.pedido.totalCentavos ||
+      valor <= 0 ||
+      reembolsado === null ||
+      reembolsado > valor ||
+      (situacao === "estornado" && reembolsado !== valor)
+    )
+      divergencia = "valor-divergente";
+    else if (
+      !(forma === "credito" || (forma === "pix" && config.pix)) ||
+      !Number.isInteger(parcelas) ||
+      parcelas < 1 ||
+      parcelas > (config.parcelas || 1)
+    )
+      divergencia = "modalidade-divergente";
+    else if (!situacao || !atualizado || (situacao === "aprovado" && !aprovado))
+      divergencia = "estado-invalido";
+
+    let preferencia = pagamento.preferenciaId;
+    if (!divergencia) {
+      const ordemId = idNumerico(remota.order?.id);
+      const ordem = ordemId && (await mercadoPago.consultarOrdem(ordemId));
+      if (
+        !Array.isArray(ordem?.payments) ||
+        !ordem.payments.some((item) => idNumerico(item?.id) === id)
+      )
+        throw indisponivel();
+      if (
+        idNumerico(ordem.id) !== ordemId ||
+        ordem.external_reference !== referencia ||
+        idNumerico(ordem.collector?.id) !== config.conta ||
+        !idPreferencia(ordem.preference_id)
+      ) {
+        divergencia = "tentativa-divergente";
+      } else {
+        preferencia =
+          preferencia ||
+          (await preferencias.recuperar(
+            pagamento.pedido,
+            pagamento,
+            ordem.preference_id,
+          ));
+        if (preferencia !== ordem.preference_id)
+          divergencia = "tentativa-divergente";
+      }
+    }
+    return {
+      pedidoId: pagamento.pedidoId,
+      referencia,
+      id,
+      atualizado,
+      aprovado,
+      situacao,
+      forma,
+      parcelas,
+      preferencia,
+      divergencia,
+      motivo,
+      valor,
+      reembolsado,
+    };
+  }
+
+  async function confirmarReserva(pedido, pagamento, dados, transaction) {
+    if (
+      pedido.situacao !== "aguardando-pagamento" ||
+      dados.aprovado > pagamento.preferenciaExpiraEm ||
+      pagamento.divergencia
+    )
+      return false;
+    const opcoes = { transaction };
+    const itens = await itensDoPedido(pedido.id, transaction);
+    const reservas = await reservasDosItens(itens, transaction);
+    if (!reservasValidas(reservas, itens.length)) return false;
+    const referencias = await VariacaoProduto.findAll({
+      where: { id: reservas.map(({ variacaoId }) => variacaoId) },
+      attributes: ["id", "produtoId"],
+      transaction,
+    });
+    const estoque = await bloquearEstoque(banco, referencias, transaction);
+    const bloqueadas = await reservasDosItens(itens, transaction, true);
+    const cupom =
+      pedido.cupomId &&
+      (await Cupom.findByPk(pedido.cupomId, {
+        ...opcoes,
+        lock: transaction.LOCK.UPDATE,
+      }));
+    if (!reservasValidas(bloqueadas, itens.length)) return false;
+    const quantidades = new Map();
+    for (const { variacaoId, quantidade } of bloqueadas) {
+      const id = String(variacaoId);
+      quantidades.set(id, (quantidades.get(id) || 0) - quantidade);
+    }
+    if (estoque.variacoes.length !== quantidades.size) throw indisponivel();
+    await movimentarReservado(estoque, quantidades, transaction, true);
+    await ReservaEstoque.update(
+      { situacao: "confirmada", finalizadaEm: new Date() },
+      { ...opcoes, where: { id: bloqueadas.map(({ id }) => id) } },
+    );
+    if (cupom) {
+      await cupom.increment("usos", opcoes);
+      await pagamento.update({ cupomConsolidadoEm: new Date() }, opcoes);
+    }
+    await pedido.update(
+      {
+        situacao: "pago",
+        formaPagamento: dados.forma,
+        parcelas: dados.parcelas,
+      },
+      opcoes,
+    );
+    await emails.pedido(TIPOS_EMAIL.PAGAMENTO, pedido, transaction);
+    return true;
+  }
+
+  async function bloquearExpedicao(estado, transaction) {
+    const { pedido, envio } = estado;
+    if (["enviado", "entregue"].includes(pedido.situacao)) return;
+    const opcoes = { transaction };
+    if (envio?.situacao === "pendente")
+      await envio.update({ situacao: "cancelado" }, opcoes);
+    await pedido.update({ situacao: "excecao-financeira" }, opcoes);
+  }
+
+  function ultimoEvento(pagamentoId, id, transaction) {
+    return EventoPagamento.findOne({
+      where: {
+        pagamentoId,
+        tipo: "confirmacao",
+        dados: { [Op.contains]: { id } },
+      },
+      transaction,
+      order: [["id", "DESC"]],
+    });
+  }
+
+  async function aplicar(dados) {
+    const {
+      id,
+      referencia,
+      situacao,
+      atualizado,
+      aprovado,
+      forma,
+      parcelas,
+      motivo,
+      valor,
+      reembolsado: reembolsoInformado,
+    } = dados;
+    const eventoExterno =
+      "estado:" +
+      chave(
+        id,
+        referencia,
+        atualizado,
+        aprovado,
+        situacao,
+        motivo,
+        dados.divergencia,
+        dados.preferencia,
+        valor,
+        reembolsoInformado,
+        forma,
+        parcelas,
+      );
+    return banco.transaction(async (transaction) => {
+      const estado = await pedidos.reservarAlteracao(
+        dados.pedidoId,
+        null,
+        transaction,
+      );
+      const { pedido, pagamento } = estado;
+      const opcoes = { transaction };
+      if (pagamento.referenciaExterna !== referencia) return false;
+      const anterior = await EventoPagamento.findOne({
+        ...opcoes,
+        where: { provedor: PROVEDOR, eventoExterno },
+      });
+      if (anterior) return false;
+      const ultimo = await ultimoEvento(pagamento.id, id, transaction);
+      const preservarReembolso =
+        situacao === "contestado" &&
+        ultimo?.dados.reembolsado > reembolsoInformado;
+      const reembolsado = preservarReembolso
+        ? ultimo.dados.reembolsado
+        : reembolsoInformado;
+      const recebeu = ESTADOS_COM_RECEBIMENTO.includes(situacao);
+      const mesmo = pagamento.pagamentoExterno === id;
+      const atual = mesmo && pagamento.situacao;
+      const confirmadoAntes =
+        pagamento.aprovadoEm ||
+        ESTADOS_COM_RECEBIMENTO.includes(pagamento.situacao);
+      let divergencia = dados.divergencia;
+      let tipo = "confirmacao";
+      if (!divergencia && pagamento.preferenciaId !== dados.preferencia)
+        divergencia = "tentativa-divergente";
+      if (atualizado && data(ultimo?.dados.atualizado) > atualizado) {
+        tipo = "ignorado";
+      } else if (divergencia) {
+        tipo = "divergencia";
+        if (pagamento.divergencia !== "preferencias-duplicadas")
+          await pagamento.update({ divergencia }, opcoes);
+      } else if (
+        foraDeOrdem(ultimo?.dados, { situacao, atualizado, reembolsado })
+      ) {
+        tipo = "ignorado";
+      } else if (confirmadoAntes && !mesmo) {
+        if (["aprovado", "estorno-parcial", "contestado"].includes(situacao)) {
+          divergencia = "pagamento-duplicado";
+          await pagamento.update({ divergencia }, opcoes);
+          await bloquearExpedicao(estado, transaction);
+        }
+      } else if (
+        recebeu ||
+        (pedido.situacao === "aguardando-pagamento" &&
+          (mesmo ||
+            !pagamento.pagamentoExterno ||
+            !["pendente", "em-analise"].includes(pagamento.situacao)))
+      ) {
+        if (recebeu && !confirmadoAntes) {
+          const confirmado =
+            situacao === "aprovado" &&
+            (await confirmarReserva(pedido, pagamento, dados, transaction));
+          if (!confirmado) {
+            if (situacao === "aprovado")
+              divergencia = pagamento.divergencia
+                ? "aprovacao-com-divergencia"
+                : "aprovacao-sem-reserva";
+            else divergencia = "reversao-sem-confirmacao";
+            // Libera eventual reserva ainda ativa antes de tirar o pedido da rotina de expiração.
+            await pedidos.liberar(estado, "cancelado", new Date(), transaction);
+            await bloquearExpedicao(estado, transaction);
+          }
+        } else if (
+          recebeu &&
+          mesmo &&
+          situacao !== "aprovado" &&
+          atual !== situacao
+        ) {
+          await bloquearExpedicao(estado, transaction);
+        }
+        if (preservarReembolso && !divergencia)
+          divergencia = "reembolso-divergente";
+        await pagamento.update(
+          {
+            pagamentoExterno: id,
+            situacao,
+            forma,
+            parcelas,
+            motivo,
+            atualizadoNoProvedorEm: atualizado,
+            aprovadoEm: recebeu ? pagamento.aprovadoEm || aprovado : null,
+            ...(divergencia ? { divergencia } : {}),
+          },
+          opcoes,
+        );
+      }
+      const resumo = {
+        id,
+        situacao,
+        motivo,
+        valor,
+        reembolsado,
+        divergencia,
+        atualizado,
+        aprovado,
+      };
+      await EventoPagamento.create(
+        {
+          pagamentoId: pagamento.id,
+          provedor: PROVEDOR,
+          eventoExterno,
+          tipo,
+          dados: resumo,
+          aplicadoEm: new Date(),
+        },
+        opcoes,
+      );
+      await auditar(pedido, "pagamento-" + tipo, resumo, transaction);
+      return true;
+    });
+  }
+
+  async function processarPagamento(id, referencia) {
+    const dados = await buscarDados(id, referencia);
+    if (!dados) return false;
+    return aplicar(dados);
+  }
+
+  async function buscarAviso({ recurso, id, referencia }) {
+    if (recurso === "payment") {
+      const dados = await buscarDados(id, referencia);
+      return dados ? [dados] : [];
+    }
+    const ordem = await mercadoPago.consultarOrdem(id);
+    if (!ordem) throw indisponivel();
+    if (
+      idNumerico(ordem.id) !== id ||
+      idNumerico(ordem.collector?.id) !== config.conta ||
+      !referenciaValida(ordem.external_reference) ||
+      (referencia && ordem.external_reference !== referencia)
+    )
+      return [];
+    if (!Array.isArray(ordem.payments) || ordem.payments.length > LOTE)
+      throw indisponivel();
+    const pagamentos = [];
+    for (const item of ordem.payments) {
+      const pagamentoId = idNumerico(item?.id);
+      if (!pagamentoId) throw indisponivel();
+      const dados = await buscarDados(pagamentoId, ordem.external_reference);
+      if (dados) pagamentos.push(dados);
+    }
+    return pagamentos;
+  }
+
+  async function notificar(aviso) {
+    exigirDisponibilidade();
+    await notificacoes.receber(aviso);
+  }
+
+  async function reconciliarPagamento(pagamento) {
+    if (
+      !enderecoDaPreferencia(
+        pagamento.enderecoPagamento,
+        pagamento.preferenciaId,
+      )
+    ) {
+      await preferencias.recuperar(pagamento.pedido, pagamento);
+    }
+    for (let pagina = 0; pagina < 5; pagina++) {
+      const offset = pagina * LOTE;
+      const busca = await mercadoPago.buscarPagamentos(
+        pagamento.referenciaExterna,
+        LOTE,
+        offset,
+      );
+      if (!Array.isArray(busca?.results) || busca.results.length > LOTE)
+        throw indisponivel();
+      for (const item of busca.results) {
+        const id = idNumerico(item?.id);
+        if (!id) throw indisponivel();
+        await processarPagamento(id, pagamento.referenciaExterna);
+      }
+      if (busca.results.length < LOTE || offset + LOTE >= busca.paging?.total)
+        return;
+    }
+    throw indisponivel();
+  }
+
+  async function reconciliarPedido(id, usuarioId) {
+    const pedido = await Pedido.findOne({
+      where: { id, usuarioId },
+      include: ["pagamento"],
+    });
+    if (!pedido?.pagamento) throw faltouPedido();
+    if (pedido.pagamento.provedor === PROVEDOR) {
+      exigirDisponibilidade();
+      pedido.pagamento.pedido = pedido;
+      await reconciliarPagamento(pedido.pagamento);
+    }
+    return consultar(id, usuarioId);
+  }
+
+  async function reconciliar(registrarErro = () => {}) {
+    exigirDisponibilidade();
+    const resultado = { consultados: 0, avisos: 0, erros: 0 };
+    async function emLotes(Modelo, filtro, processar, contador) {
+      let cursor = "0";
+      for (;;) {
+        const registros = await Modelo.findAll({
+          ...filtro,
+          where: { ...filtro.where, id: { [Op.gt]: cursor } },
+          order: [["id", "ASC"]],
+          limit: LOTE,
+        });
+        if (!registros.length) return;
+        for (const registro of registros) {
+          try {
+            await processar(registro);
+            resultado[contador]++;
+          } catch (erro) {
+            resultado.erros++;
+            registrarErro(
+              contador,
+              String(registro.id),
+              erro.codigo || "falha-processamento",
+            );
+          }
+        }
+        cursor = registros[registros.length - 1].id;
+      }
+    }
+    await emLotes(
+      EventoPagamento,
+      { where: notificacoes.filtro },
+      notificacoes.processar,
+      "avisos",
+    );
+    await emLotes(
+      Pagamento,
+      {
+        where: {
+          provedor: PROVEDOR,
+          [Op.or]: [
+            {
+              criadoEm: {
+                [Op.gte]: new Date(Date.now() - PERIODO_CONFERENCIA),
+              },
+            },
+            { situacao: ["pendente", "em-analise", "contestado"] },
+            { divergencia: { [Op.ne]: null } },
+          ],
+        },
+        include: ["pedido"],
+      },
+      reconciliarPagamento,
+      "consultados",
+    );
+    return resultado;
+  }
+
+  const podeSolicitarEstorno = (usuario) =>
+    usuario.perfil === "administrador" &&
+    (config.responsaveisEstorno || []).includes(String(usuario.id));
+
+  async function solicitarEstorno(id, usuario, externo) {
+    return banco.transaction(async (transaction) => {
+      const ator = await Usuario.findByPk(usuario.id, {
+        transaction,
+        lock: transaction.LOCK.NO_KEY_UPDATE,
+      });
+      if (
+        !ator?.ativo ||
+        ator.versaoSessao !== usuario.versaoSessao ||
+        !podeSolicitarEstorno(ator)
+      ) {
+        throw new ErroAplicacao(
+          403,
+          "permissao-insuficiente",
+          "Acesso financeiro necessário.",
+        );
+      }
+      const { pedido, pagamento } = await pedidos.reservarAlteracao(
+        id,
+        null,
+        transaction,
+      );
+      const ultimo =
+        pagamento && (await ultimoEvento(pagamento.id, externo, transaction));
+      if (
+        !ultimo ||
+        !["aprovado", "estorno-parcial"].includes(ultimo.dados.situacao)
+      ) {
+        throw conflito(
+          "estorno-nao-permitido",
+          "Este pagamento não está disponível para solicitação de estorno.",
+        );
+      }
+      const [registro, criado] = await EventoPagamento.findOrCreate({
+        where: {
+          provedor: PROVEDOR,
+          eventoExterno: "solicitacao-estorno:" + externo,
+        },
+        defaults: {
+          pagamentoId: pagamento.id,
+          tipo: "solicitacao-estorno",
+          dados: { id: externo },
+          aplicadoEm: new Date(),
+        },
+        transaction,
+      });
+      if (criado)
+        await auditar(
+          pedido,
+          "estorno-solicitado",
+          { id: externo },
+          transaction,
+          usuario.id,
+        );
+      return { solicitadoEm: registro.criadoEm, pagamentoExterno: externo };
+    });
+  }
+
+  return {
+    formas,
+    consultar,
+    iniciar,
+    notificar,
+    reconciliarPedido,
+    reconciliar,
+    solicitarEstorno,
+    podeSolicitarEstorno,
+  };
+}
+
+module.exports = {
+  criarServicoPagamentos,
+  itensPreferencia,
+  RETORNOS,
+  WEBHOOK,
+};
