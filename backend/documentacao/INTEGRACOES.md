@@ -1,0 +1,102 @@
+# Integrações da MALF
+
+O modo demonstrativo roda em separado e usa dados próprios para fretes, CEP, rastreamento e pagamentos. No modo API, a MALF consulta CEP pelo ViaCEP e revalida as cotações e os endereços no PostgreSQL. As integrações externas estão a cargo do servidor.
+
+| Serviço | Fronteira |
+|---|---|
+| `servicos/google.js` | Montar autorização Google, trocar o código e validar a identidade OIDC do usuário |
+| `servicos/apple.js` | Montar autorização Apple, gerar segredo de cliente no servidor, trocar o código e validar identidade |
+| `servicos/cep.js` | Consultar endereço postal no ViaCEP |
+| `servicos/correios.js` | Reproduzir CalcPrecoPrazo e SRO XML com fixtures históricas |
+| `servicos/correios-api.js` | Consultar Preço, Prazo e Rastro no CWS configurado |
+| `servicos/pagamentos.js` e `servicos/mercado-pago.js` | Regras financeiras, reconciliação e cliente HTTPS do Checkout Pro |
+| `servicos/emails.js`, `servicos/notificacoes-email.js` e `servicos/modelos-email.js` | Transporte HTTPS, fila transacional e templates de e-mail |
+
+## Google e Apple
+
+O servidor recebe o início em `GET /api/v1/autenticacao/{provedor}/inicio`. Crie `state`, `nonce` e um correlator aleatório do navegador, use prazo curto e persista hashes na transação social. No Google, use o retorno GET e PKCE onde suportado pelo fluxo, com o verificador protegido no servidor. Na Apple, solicite apenas os escopos necessários, use `form_post` e um cookie temporário próprio, limitado ao caminho de retorno, `HttpOnly; Secure; SameSite=None`. Faça o consumo de `state` de modo atômico e vincule-o ao cookie de correlação. A sessão principal permanece `SameSite=Lax`.
+
+A rota Apple recebe apenas o formato esperado com tamanho limitado. Ambos os retornos validam correlação, `nonce`, assinatura com chaves do provedor, algoritmos permitidos, emissor, audiência e, se aplicável, `azp`, prazo de validade e sujeito. Troque o código exclusivamente no servidor para a URI de retorno HTTPS registrada. Dados de perfil enviados separadamente pelo navegador ficam subordinados ao token verificado. O destino final é a origem configurada e o fragmento da rota de retorno já previsto no contrato, com `303`. Registre a identidade por emissor e sujeito. Para associar a uma conta existente, exija comprovação da posse da conta MALF, além da autenticação do provedor. Processe o primeiro retorno da Apple sem presumir que nome e e-mail serão sempre reenviados. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Apple Sign in with Apple REST API](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.)
+
+Os logotipos locais usados na tela vêm dos arquivos públicos do Google e da Apple. [Diretrizes Google](https://developers.google.com/identity/branding-guidelines) · [Imagens do botão Apple](https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms)
+
+## CEP
+
+O ViaCEP recebe apenas o CEP normalizado em uma URL HTTPS fixa. A API limita o volume de consultas, o tamanho do retorno a 16 KiB e o tempo total a 3 segundos. Valida os dados antes de preencher o formulário. O preenchimento manual funciona também com CEP inexistente no ViaCEP ou falha externa. A transportadora avalia a cobertura de entrega. [Documentação ViaCEP](https://viacep.com.br/)
+
+## Correios em fevereiro de 2021
+
+O adaptador reproduz os contratos históricos de `CalcPrecoPrazo` e do SRO XML. Solicita os códigos à vista 04510 (PAC) e 04014 (SEDEX) com os CEPs, quilogramas e dimensões externas em centímetros. Esta etapa oferece entrega domiciliar regular. A modalidade com retirada em agência, restrição ou entrega domiciliar desativada fica indisponível. A API valida o código pelo padrão S10 e consulta apenas o envio vinculado ao pedido do titular. O horário local do SRO é preservado quando o fornecedor omite o fuso. [Manual de cálculo dos Correios de 2017](https://www.scribd.com/document/418393304/Manual-de-Implementacao-do-Calculo-Remoto-de-Precos-e-Prazos-versao-2-0-05-10-2017-pdf) · [Guia SRO XML dos Correios de 2014](https://ecommerce2.tecnomotor.com.br/ecommerce/php-sigep-master/manual/Rastreamento-de-Objetos-SROXML_28fev14.pdf) · [Padrão UPU S10](https://www.upu.int/UPU/media/upu/files/postalSolutions/programmesAndServices/standards/S10-12.pdf)
+
+O adaptador histórico recebe transporte injetado em testes. Limita a duração da chamada e o retorno XML a 64 KiB. O leitor rejeita DTDs, referências externas e marcação fora do formato previsto. A entrada normal usa o modo configurado no [guia dos Correios atuais](CORREIOS-ATUAIS.md).
+
+### Empacotamento e validade
+
+Use peso em gramas e medidas de uma unidade em centímetros. A API guarda as medidas em milímetros. A variação herda o conjunto completo do produto quando não tem medidas próprias. O peso soma todas as unidades e a embalagem configurada. Para uma caixa, use a maior largura, o maior comprimento e a soma das alturas por unidade, acrescente a espessura da embalagem nas duas faces de cada eixo e arredonde para cima aos centímetros. Os mínimos são 16 × 11 × 2 cm. Aplique o máximo conservador de 100 cm por lado, 200 cm na soma e 30 kg de peso físico. O serviço de transporte determina disponibilidade e precificação cúbica. A regra cobre um volume em posição fixa. [Limites de embalagem dos Correios](https://www2.correios.com.br/sistemas/precosprazos/Formato.cfm)
+
+Configure o CEP real da origem, peso da embalagem em gramas e espessura por face em milímetros no `.env`. As sementes das camisetas deixam as medidas comerciais em branco. A validade padrão é de 900 segundos. A API confere titularidade, composição, endereço e medidas antes e depois da consulta externa e ao usar a cotação. Quantidade, destino, dados logísticos e estoque insuficiente podem exigir nova cotação. Cupom, preço e alterações de estoque com saldo suficiente preservam a tarifa cotada. A confirmação ainda revalida comercialmente itens, endereço, cupom, frete e estoque antes de criar o pedido e reservar o saldo.
+
+## Pagamentos
+
+O checkout cria o pedido com valor definitivo em centavos e um pagamento lógico pendente, com forma nula. O ID e o número do pedido identificam a compra, e as reservas informam seu vencimento. A expedição administrativa precisa de pagamento já aprovado.
+
+### Checkout Pro clássico e corte histórico
+
+O tutorial oficial de 16 de dezembro de 2020 mostra a criação de preferências no Checkout Pro. O de 12 de novembro de 2020 documenta o IPN e a busca manual por referência externa. A notícia de 26 de janeiro de 2021 registra a chegada do PIX ao Checkout Pro em dezembro de 2020 e distingue o lançamento posterior no Checkout Transparente. [Preferências, Mercado Pago 2020](https://www.youtube.com/watch?v=fW2LCsc1TgM) · [IPN, Mercado Pago 2020](https://www.youtube.com/watch?v=DVJ-VfyPT-Y) · [E-Commerce Brasil, janeiro de 2021](https://www.ecommercebrasil.com.br/noticias/mercado-pago-lanca-pix-em-checkout-transparente-2)
+
+O pacote oficial `mercadopago@1.5.1`, publicado em 19 de novembro de 2020, registra `POST /checkout/preferences`, `GET /checkout/preferences/{id}`, `GET /v1/payments/{id}`, `GET /v1/payments/search` e `GET /merchant_orders/{id}`. O modelo histórico contém `items`, `external_reference`, `back_urls`, `notification_url`, filtros de forma e parcelas, `expires`, `expiration_date_from` e `expiration_date_to`. A recuperação por `/checkout/preferences/search` usa a referência atual como evidência e fica pendente de confirmação histórica específica. O Checkout Pro já oferecia PIX no corte. A documentação atual fundamenta o parâmetro opcional `date_of_expiration` no Checkout Pro. A aceitação efetiva dos 30 minutos permanece pendente de homologação da conta.
+[SDK oficial 1.5.1, arquivo publicado no npm](https://registry.npmjs.org/mercadopago/-/mercadopago-1.5.1.tgz) · [API de preferências](https://www.mercadopago.com.br/developers/en/reference/online-payments/checkout-pro-preferences/overview) · [Vigência da preferência](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/additional-settings/term-of-preference) · [Vencimento da cobrança](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/additional-settings/expiration-date)
+
+### Configuração e homologação
+
+- `PAGAMENTO_HABILITADO=false` é o padrão. `MERCADO_PAGO_IDENTIFICADOR_CONTA` é o ID numérico do recebedor. `MERCADO_PAGO_ACCESS_TOKEN` fica no servidor. O cliente externo desta base admite somente token de teste legado `TEST-`, URL `sandbox_init_point` e pagamento com `live_mode=false`. O fornecedor atualmente documenta contas de teste do Checkout Pro com tokens `APP_USR`. Antes de homologar com esse formato, adapte a identificação da conta explicitamente como teste e valide o ambiente na prática. [Contas de teste atuais](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/test-accounts) · [Compras de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/integration-test/test-purchases)
+- `MERCADO_PAGO_MAXIMO_PARCELAS` começa em 1. A conta e o checkout hospedado determinam condições e juros. `MERCADO_PAGO_PIX` deve permanecer desativado até validar disponibilidade e vencimento comercial. O boleto fica excluído enquanto o estoque opera com reserva de 30 minutos. Confirme as modalidades e os tipos excluídos na conta de teste do vendedor.
+- `MERCADO_PAGO_PROTOCOLO=ipn` aceita notificações históricas de `payment` e `merchant_order`. Defina `MERCADO_PAGO_URL_NOTIFICACAO` somente com a rota financeira na origem HTTPS de `URL_BACKEND`. O IPN sinaliza uma consulta autenticada e só pode gerar trabalho persistido após a validação do recurso. O caminho `webhook` valida HMAC-SHA256 sobre `data.id`, `x-request-id` e timestamp, com tolerância de cinco minutos. Somente avisos já verificados podem entrar na fila de reprocessamento. Configure o evento de pagamentos no painel do fornecedor. O serviço mantém um protocolo ativo por instância. [Notificações atuais](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/payment-notifications)
+- Use `URL_FRONTEND` e `URL_BACKEND` para destinos de retorno fixos. `MERCADO_PAGO_TIMEOUT` usa milissegundos, com padrão 5000. Testes usam a API e o PostgreSQL reais da MALF com respostas externas controladas. Uma homologação separada deve confirmar retorno, assinatura e política de retransmissão, vigência de cartão e PIX, consulta por preferência e associação com a ordem comercial, aprovação e reversões. Prepare essa etapa em infraestrutura atualizada, com conta vendedora e compradora de teste e controles de segurança adequados. A base histórica permanece no loopback.
+
+### Idempotência e exceções
+
+O serviço congela o valor, rateia o cupom em centavos pelos itens históricos e contabiliza o frete. Grava a referência antes da chamada externa. Uma recusa HTTP definitiva (400, 401, 403 ou 422) libera uma nova tentativa com referência própria e preserva a recusa na auditoria. Timeout, limitação, falha de servidor e resposta ilegível preservam a referência original. A recuperação consulta por ID conhecido ou busca pela referência e valida a preferência completa. Busca vazia mantém a tentativa em conferência. Resultados múltiplos bloqueiam o redirecionamento para análise. A busca atual do fornecedor cobre os últimos 90 dias. [Busca de preferências](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-pro-preferences/search-preferences/get) A preferência expira com a reserva. A MALF permite nova tentativa hospedada na mesma preferência quando o estado e a reserva permitirem.
+
+O servidor verifica identificador, recebedor, ambiente, moeda, valor, modalidade, referência, estado e preferência associada por uma ordem comercial autenticada. O retorno do comprador redireciona para o detalhe do pedido. O detalhe pode solicitar uma consulta autenticada pela referência persistida. O estado apresentado vem do backend. Enquanto a reserva estiver válida, uma aprovação baixa o estoque e consolida o cupom na transação correspondente. O cancelamento encerra o pedido localmente e libera suas reservas. Um link já aberto pode continuar válido até o vencimento informado ao fornecedor. Recebimentos após liberação, duplicidades e reversões anteriores à expedição seguem para análise. Uma divergência pendente impede o avanço da expedição. A atualização da entrega pode continuar para pedidos já postados com aprovação registrada. Estorno e contestação preservam o histórico e o estoque físico. A recomposição depende da devolução efetiva e do procedimento comercial.
+
+IDs de administradores autorizados a solicitar estorno ficam em `PAGAMENTO_RESPONSAVEIS_ESTORNO`, separados por vírgula. Uma confirmação explícita gera uma solicitação auditada por cobrança. Qualquer efetivação manual requer procedimento financeiro próprio no ambiente do fornecedor. A MALF atualiza estorno parcial, integral e contestação quando a API financeira os confirma. Consulte a operação das rotinas e os comandos manuais. [Checkout e pedidos](../README.md#checkout-e-pedidos)
+
+A demonstração usa dados locais. A integração controlada usa rotas, sessões e banco reais da MALF com respostas externas simuladas. Sandbox oficial exige contas de teste do fornecedor e validação dos contratos reais. Homologação comercial inclui validação operacional, reconciliação com relatórios do fornecedor e definição de responsáveis por estornos, divergências e devoluções.
+
+## E-mails
+
+### Contrato e compatibilidade
+
+A MALF usa o `POST https://api.sendgrid.com/v3/mail/send` com chave Bearer, um destinatário por mensagem e conteúdo `text/plain` seguido de `text/html`. O HTML é renderizado no monólito e usa uma estrutura compartilhada com a identidade da MALF. Cliques e aberturas ficam desabilitados. O argumento externo `malf_email_id` contém apenas o identificador da fila e permite correlacionar eventos. A API aceita HTTP `202` como submissão recebida. O evento `delivered`, quando observado no SendGrid, indica aceite pelo servidor destinatário. A MALF não registra esse evento e o aceite do servidor também não prova chegada à caixa de entrada. [Mail Send v3](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send) · [Referência de eventos](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event)
+
+O Mail Send v3, a autenticação por chave e o Event Webhook já existiam em fevereiro de 2021. O cliente usa HTTPS nativo do Node.js 14.15.4 e o destino global, com o contrato histórico. Regras atuais de conformidade dos destinatários, como as publicadas por Gmail e Yahoo em 2024, se aplicam à homologação de hoje. [Histórico oficial do SDK](https://github.com/sendgrid/sendgrid-nodejs/blob/main/CHANGELOG.md) · [Regras contemporâneas de envio](https://www.twilio.com/docs/sendgrid/concepts/inbox-provider-insights)
+
+### Configuração
+
+| Variável | Valor |
+|---|---|
+| `EMAIL_MODO` | `desabilitado` por padrão. Em `AMBIENTE=demonstracao`, o padrão é `demonstracao`. Para envio real, defina `sendgrid` em `AMBIENTE=desenvolvimento`. A configuração real é recusada nos ambientes de teste e demonstração. |
+| `EMAIL_REMETENTE` | Endereço autorizado no SendGrid. O nome de exibição é MALF. |
+| `EMAIL_API_CHAVE` | Chave restrita a **Mail Send**, mantida no ambiente do servidor. |
+| `EMAIL_FILA_CHAVE` | Segredo separado de 32 bytes aleatórios, codificado em 64 caracteres hexadecimais. Todas as instâncias com acesso à mesma fila devem usar a mesma chave. |
+| `EMAIL_TIMEOUT` | Tempo total da chamada em milissegundos, de 1 a 15000. Padrão de 5000. |
+| `EMAIL_INTERVALO_SEGUNDOS` | Intervalo entre rodadas da fila, de 1 a 300 segundos. Padrão de 5. |
+| `URL_FRONTEND` | Origem pública HTTPS da loja para os links do e-mail. |
+
+Aplique a migração `20210206001100` antes de iniciar a API. Instalações com a configuração anterior precisam habilitar `EMAIL_MODO=sendgrid` explicitamente e configurar a chave da fila. Nos modos desabilitado e demonstração, novos eventos de e-mail não entram na fila. Os testes usam um transporte injetado e PostgreSQL exclusivo. Guarde a chave da API e a da fila no gerenciador de segredos. Planeje a rotação da chave da fila depois de concluir as mensagens pendentes que usam a chave atual.
+
+### Processamento e operação
+
+A transação de negócio grava o evento de e-mail com uma chave única. O processador consulta somente eventos já confirmados, reserva cada mensagem em uma instrução SQL curta e chama o SendGrid fora da transação. A recuperação usa até quatro tentativas no total, com esperas mínimas de 1, 5 e 30 minutos e respeito a `Retry-After` dentro da validade da mensagem. A fila descarta códigos expirados, substituídos ou já consumidos e purga o conteúdo cifrado ao finalizar.
+
+Falhas definitivas ficam em `falha`. Timeouts, respostas inesperadas, respostas de gateway ambíguas e reservas vencidas ficam em `incerto`. Confira o estado no SendGrid antes de qualquer reenvio manual. Um código de conta pode ser reemitido pelos fluxos de verificação ou recuperação. Para monitoramento, consulte os contadores por estado com `SELECT estado, count(*) FROM fila_emails GROUP BY estado`. Os logs de falha contêm somente identificador da fila, tipo e código sanitizado. O conteúdo do fornecedor e os dados da mensagem ficam fora dos logs.
+
+A deduplicação local protege reprocessamentos dos eventos de negócio e a concorrência entre instâncias. A decisão de suspender envios de resultado incerto reduz a possibilidade de duplicar mensagens, com risco residual de um e-mail não ser submetido. O Mail Send não fornece garantia de envio exatamente uma vez pela chave local. Os metadados finais conservam as chaves de deduplicação. A política de retenção desses metadados deve considerar a janela de reprocessamento do negócio. [Contrato Mail Send](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send)
+
+### Homologação
+
+1. Autentique o domínio na conta SendGrid de homologação e confirme os registros DNS gerados para SPF e DKIM. Publique e valide DMARC com alinhamento ao domínio do remetente. Autorize o endereço que será usado pela MALF. A verificação de remetente único serve para testes preliminares. [Autenticação de domínio](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/how-to-set-up-domain-authentication) · [Identidade do remetente](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/sender-identity)
+2. Crie uma chave dedicada com acesso restrito a **Mail Send**. Configure a chave da fila e a origem HTTPS da loja. Restrinja o acesso aos segredos e confira que ficam fora de logs e artefatos. [Chaves de API](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys)
+3. Valide a forma do payload no Sandbox Mode oficial em uma verificação isolada. O sandbox responde `200` quando valida o payload e não gera eventos de entrega. O modo real da aplicação espera `202`. [Sandbox Mode](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/sandbox-mode)
+4. Em etapa autorizada, use caixas de homologação designadas, confirme `delivered`, rejeições, adiamentos e supressões no Event Webhook ou na atividade do provedor. Se habilitar coleta do webhook, valide a assinatura antes de tratar eventos. Confira SPF, DKIM, DMARC, pasta de spam, links e renderização em Outlook, Gmail e Apple Mail. Mantenha rastreamento de cliques dos links de autenticação desabilitado. [Eventos de entrega](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event)
