@@ -137,16 +137,31 @@ function configurarEmails(fonte, nome, urlFrontend) {
   if (!modos.includes(modo)) throw new Error("Confira EMAIL_MODO para o ambiente selecionado.");
   if (modo !== "sendgrid") return { modo };
 
+  const ambiente = fonte.EMAIL_AMBIENTE;
+  if (!["homologacao", "producao"].includes(ambiente)) {
+    throw new Error("Defina EMAIL_AMBIENTE como homologacao ou producao para SendGrid.");
+  }
+
   const remetente = normalizarEmail(fonte.EMAIL_REMETENTE);
+  const responderPara = normalizarEmail(fonte.EMAIL_RESPONDER_PARA || remetente);
+  const listaTeste = (fonte.EMAIL_DESTINATARIOS_TESTE || "").trim();
+  const destinatariosTeste = listaTeste ? listaTeste.split(",").map(normalizarEmail) : [];
+  if (ambiente === "homologacao" && (!destinatariosTeste.length || destinatariosTeste.includes(""))) {
+    throw new Error("Informe endereços válidos em EMAIL_DESTINATARIOS_TESTE para homologação.");
+  }
+  if (ambiente === "producao" && listaTeste) {
+    throw new Error("Use EMAIL_DESTINATARIOS_TESTE somente em homologação.");
+  }
   const chaveApi = fonte.EMAIL_API_CHAVE || "";
   const chaveFila = fonte.EMAIL_FILA_CHAVE || "";
   if (!remetente || !/^SG\.[a-zA-Z0-9._-]{1,252}$/.test(chaveApi)) {
     throw new Error("Configure EMAIL_API_CHAVE e EMAIL_REMETENTE válidos para SendGrid.");
   }
+  if (!responderPara) throw new Error("Confira EMAIL_RESPONDER_PARA.");
   if (!/^[a-f0-9]{64}$/i.test(chaveFila)) throw new Error("Configure EMAIL_FILA_CHAVE com 32 bytes aleatórios em hexadecimal.");
   if (!urlFrontend.startsWith("https:")) throw new Error("Use HTTPS em URL_FRONTEND com o SendGrid habilitado.");
   return {
-    modo, remetente, chaveApi, chaveFila,
+    modo, ambiente, remetente, responderPara, destinatariosTeste, chaveApi, chaveFila,
     timeout: inteiro(fonte.EMAIL_TIMEOUT, 5000, "EMAIL_TIMEOUT", 1, 15000),
     intervaloMs: inteiro(fonte.EMAIL_INTERVALO_SEGUNDOS, 5, "EMAIL_INTERVALO_SEGUNDOS", 1, 300) * 1000,
   };
