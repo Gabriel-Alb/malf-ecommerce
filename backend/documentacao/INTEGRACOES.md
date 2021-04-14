@@ -77,26 +77,43 @@ O Mail Send v3, a autenticação por chave e o Event Webhook já existiam em fev
 | Variável | Valor |
 |---|---|
 | `EMAIL_MODO` | `desabilitado` por padrão. Em `AMBIENTE=demonstracao`, o padrão é `demonstracao`. Para envio real, defina `sendgrid` em `AMBIENTE=desenvolvimento`. A configuração real é recusada nos ambientes de teste e demonstração. |
-| `EMAIL_REMETENTE` | Endereço autorizado no SendGrid. O nome de exibição é MALF. |
+| `EMAIL_AMBIENTE` | Obrigatório com SendGrid. Use `homologacao` ou `producao`. |
+| `EMAIL_DESTINATARIOS_TESTE` | Caixas de teste autorizadas, separadas por vírgulas. Obrigatória em homologação. Em produção, deixe vazia. |
+| `EMAIL_REMETENTE` | Endereço no domínio autenticado no SendGrid. O nome de exibição é MALF. |
+| `EMAIL_RESPONDER_PARA` | Caixa monitorada para respostas. Se omitida, usa o remetente. |
 | `EMAIL_API_CHAVE` | Chave restrita a **Mail Send**, mantida no ambiente do servidor. |
 | `EMAIL_FILA_CHAVE` | Segredo separado de 32 bytes aleatórios, codificado em 64 caracteres hexadecimais. Todas as instâncias com acesso à mesma fila devem usar a mesma chave. |
 | `EMAIL_TIMEOUT` | Tempo total da chamada em milissegundos, de 1 a 15000. Padrão de 5000. |
 | `EMAIL_INTERVALO_SEGUNDOS` | Intervalo entre rodadas da fila, de 1 a 300 segundos. Padrão de 5. |
 | `URL_FRONTEND` | Origem pública HTTPS da loja para os links do e-mail. |
 
-Aplique a migração `20210206001100` antes de iniciar a API. Instalações com a configuração anterior precisam habilitar `EMAIL_MODO=sendgrid` explicitamente e configurar a chave da fila. Nos modos desabilitado e demonstração, novos eventos de e-mail não entram na fila. Os testes usam um transporte injetado e PostgreSQL exclusivo. Guarde a chave da API e a da fila no gerenciador de segredos. Planeje a rotação da chave da fila depois de concluir as mensagens pendentes que usam a chave atual.
+Aplique a migração `20210206001100` antes de iniciar a API. Instalações que já usam SendGrid precisam adicionar `EMAIL_AMBIENTE`. Em homologação, use uma instância isolada da loja com banco, chave da fila, chave Mail Send e identidade de envio próprios. Use apenas contas e pedidos de teste. A lista de destinatários é conferida antes da chamada HTTP, inclusive para mensagens já na fila. Nos modos desabilitado e demonstração, novos eventos de e-mail não entram na fila. Os testes usam um transporte injetado e PostgreSQL exclusivo. Guarde a chave da API e a da fila no gerenciador de segredos. Planeje a rotação da chave da fila depois de concluir as mensagens pendentes que usam a chave atual.
 
 ### Processamento e operação
 
 A transação de negócio grava o evento de e-mail com uma chave única. O processador consulta somente eventos já confirmados, reserva cada mensagem em uma instrução SQL curta e chama o SendGrid fora da transação. A recuperação usa até quatro tentativas no total, com esperas mínimas de 1, 5 e 30 minutos e respeito a `Retry-After` dentro da validade da mensagem. A fila descarta códigos expirados, substituídos ou já consumidos e purga o conteúdo cifrado ao finalizar.
 
-Falhas definitivas ficam em `falha`. Timeouts, respostas inesperadas, respostas de gateway ambíguas e reservas vencidas ficam em `incerto`. Confira o estado no SendGrid antes de qualquer reenvio manual. Um código de conta pode ser reemitido pelos fluxos de verificação ou recuperação. Para monitoramento, consulte os contadores por estado com `SELECT estado, count(*) FROM fila_emails GROUP BY estado`. Os logs de falha contêm somente identificador da fila, tipo e código sanitizado. O conteúdo do fornecedor e os dados da mensagem ficam fora dos logs.
+Respostas HTTP `429`, `503` e falhas de conexão identificadas antes do envio admitem retentativas. As demais respostas 4xx, exceto `408`, e destinatários fora da lista de homologação ficam em `falha`. HTTP `408`, os demais 5xx, timeouts, respostas inesperadas, conexões interrompidas com resultado desconhecido e reservas vencidas ficam em `incerto`, sem reenvio automático. Confira o estado no SendGrid antes de qualquer reenvio manual. Um código de conta pode ser reemitido pelos fluxos de verificação ou recuperação. Para monitoramento, consulte os contadores por estado com `SELECT estado, count(*) FROM fila_emails GROUP BY estado`. Os logs de falha contêm somente identificador da fila, tipo e código sanitizado. O conteúdo do fornecedor e os dados da mensagem ficam fora dos logs.
 
 A deduplicação local protege reprocessamentos dos eventos de negócio e a concorrência entre instâncias. A decisão de suspender envios de resultado incerto reduz a possibilidade de duplicar mensagens, com risco residual de um e-mail não ser submetido. O Mail Send não fornece garantia de envio exatamente uma vez pela chave local. Os metadados finais conservam as chaves de deduplicação. A política de retenção desses metadados deve considerar a janela de reprocessamento do negócio. [Contrato Mail Send](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send)
 
 ### Homologação
 
-1. Autentique o domínio na conta SendGrid de homologação e confirme os registros DNS gerados para SPF e DKIM. Publique e valide DMARC com alinhamento ao domínio do remetente. Autorize o endereço que será usado pela MALF. A verificação de remetente único serve para testes preliminares. [Autenticação de domínio](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/how-to-set-up-domain-authentication) · [Identidade do remetente](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/sender-identity)
-2. Crie uma chave dedicada com acesso restrito a **Mail Send**. Configure a chave da fila e a origem HTTPS da loja. Restrinja o acesso aos segredos e confira que ficam fora de logs e artefatos. [Chaves de API](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys)
-3. Valide a forma do payload no Sandbox Mode oficial em uma verificação isolada. O sandbox responde `200` quando valida o payload e não gera eventos de entrega. O modo real da aplicação espera `202`. [Sandbox Mode](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/sandbox-mode)
-4. Em etapa autorizada, use caixas de homologação designadas, confirme `delivered`, rejeições, adiamentos e supressões no Event Webhook ou na atividade do provedor. Se habilitar coleta do webhook, valide a assinatura antes de tratar eventos. Confira SPF, DKIM, DMARC, pasta de spam, links e renderização em Outlook, Gmail e Apple Mail. Mantenha rastreamento de cliques dos links de autenticação desabilitado. [Eventos de entrega](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event)
+1. Configure a autenticação do domínio no SendGrid e publique no DNS os registros fornecidos para esse ambiente. Com segurança automatizada, os CNAMEs delegam ao SendGrid a manutenção do SPF do domínio de retorno e dos seletores DKIM. Preserve os registros dos demais serviços de envio. Valide a identidade do remetente no painel. [Autenticação de domínio](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/how-to-set-up-domain-authentication)
+2. Confira o TXT de DMARC em `_dmarc` e o alinhamento do domínio visível em `From` com SPF ou DKIM. Use a política definida pelo responsável pelo domínio e confirme `spf=pass`, `dkim=pass` e `dmarc=pass` nos cabeçalhos recebidos. [DMARC](https://www.twilio.com/docs/sendgrid/ui/sending-email/dmarc)
+3. Use uma chave restrita a **Mail Send** e configure a lista de caixas autorizadas antes de habilitar o envio. Para validar apenas o formato, use o Sandbox Mode oficial em uma requisição isolada. O sandbox retorna `200` e não entrega mensagens. [Chaves de API](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys) · [Sandbox Mode](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/sandbox-mode)
+4. Dispare cada cenário pela loja de homologação. Registre tipo, horário, ID da fila, estado `aceito` após HTTP `202`, evento no painel **Activity** do SendGrid e recebimento na caixa autorizada, indicando entrada ou spam. Busque no painel por destinatário, assunto e período. Em caso de `deferred`, `bounce`, `dropped` ou supressão, registre o motivo e trate a causa antes de repetir. Confira remetente, endereço de resposta, assunto, HTML, texto simples e link HTTPS. Envie uma resposta de teste e confirme que chega à caixa monitorada. Registre evidências sem expor credenciais ou códigos de conta. [Email Activity Feed](https://www.twilio.com/docs/sendgrid/ui/analytics-and-reporting/email-activity-feed)
+
+| E-mail | Ação e verificação específica |
+|---|---|
+| Boas-vindas | Cadastre uma conta de teste e abra `/#/entrar`. |
+| Verificação | No cadastro ou reenvio, abra `/#/verificar-email` e confirme uma única vez. Prazo de 24 horas. |
+| Redefinição de senha | Solicite a recuperação e abra `/#/redefinir-senha` para salvar uma nova senha. Prazo de 30 minutos. |
+| Senha alterada | Conclua a redefinição e valide o link para `/#/recuperar-senha`. |
+| Pedido registrado | Confirme a compra e confira número, total e link para o pedido. |
+| Pagamento aprovado | Confirme que o pagamento pendente não gera esse e-mail. Depois, aprove um pagamento de teste e confira o total e a situação no pedido. |
+| Pedido cancelado | Cancele outro pedido e confira a situação no link. |
+| Pedido postado | Informe a postagem com rastreamento válido e confira o link para o pedido. |
+| Código de rastreamento | Use a mesma postagem e confira o código e o link para o pedido. |
+
+O painel Activity e as caixas autorizadas fornecem a evidência da homologação manual. Avalie o Event Webhook se a operação exigir alertas automáticos de rejeição ou confirmação de entrega na MALF. Nesse caso, valide a assinatura, deduplique por `sg_event_id` e correlacione por `malf_email_id`. [Referência de eventos](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event)
