@@ -95,19 +95,24 @@ executarIntegracao("Fila persistente de e-mails em PostgreSQL", () => {
   test("falhas permanentes, respostas ambíguas e execução interrompida não são reenviadas nem vazam dados", async () => {
     await enfileirar("recusa");
     await enfileirar("incerto");
+    await enfileirar("nao-autorizado");
+    await enfileirar("erro-500");
     await enfileirar("interrompido");
     await banco.query("UPDATE fila_emails SET estado = 'processando', tentativas = 1, reservado_ate = now() - interval '1 minute' WHERE chave = $chave",
       { bind: { chave: TIPOS_EMAIL.PEDIDO + ":" + pedido("interrompido").id } });
     transporte.enviar.mockResolvedValueOnce({ estado: "falha", codigo: "http-403" })
-      .mockRejectedValueOnce(new Error("destinatario=segredo@example.test Bearer SG.chave"));
+      .mockRejectedValueOnce(new Error("destinatario=segredo@example.test Bearer SG.chave"))
+      .mockResolvedValueOnce({ estado: "falha", codigo: "destinatario-nao-autorizado" })
+      .mockResolvedValueOnce({ estado: "incerto", codigo: "http-500" });
     await processador.processarFila();
     await processador.processarFila();
-    const recentes = (await registros()).slice(-3);
+    const recentes = (await registros()).slice(-5);
     expect(recentes.map(({ estado, codigo_falha }) => [estado, codigo_falha])).toEqual([
-      ["falha", "http-403"], ["incerto", "falha-transporte"], ["incerto", "processamento-interrompido"],
+      ["falha", "http-403"], ["incerto", "falha-transporte"], ["falha", "destinatario-nao-autorizado"],
+      ["incerto", "http-500"], ["incerto", "processamento-interrompido"],
     ]);
     expect(recentes.every(({ conteudo }) => conteudo === null)).toBe(true);
-    expect(transporte.enviar).toHaveBeenCalledTimes(2);
+    expect(transporte.enviar).toHaveBeenCalledTimes(4);
     expect(JSON.stringify(log.error.mock.calls)).not.toMatch(/segredo@example|Bearer|SG\.chave/);
   });
 });
