@@ -1,5 +1,6 @@
 const http = require("http");
 const https = require("https");
+const { TextDecoder } = require("util");
 const { validarRastreamento } = require("../validacoes/fretes");
 const {
   indisponivel,
@@ -9,6 +10,7 @@ const {
 } = require("./contrato-correios");
 
 const LIMITE_RESPOSTA = 128 * 1024;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
 const restricoes = /^(?:ERP-006|PRZ-008):/;
 const respostaInvalida = () => indisponivel("correios-resposta-invalida");
 const timeout = () => indisponivel("correios-timeout");
@@ -28,20 +30,30 @@ function requisitarJson(url, { autorizacao, corpo, ate, rastreamento }) {
     const cliente = url.protocol === "https:" ? https : http;
     const requisicao = cliente.request(
       url,
-      { method: dados ? "POST" : "GET", headers, agent: false },
+      {
+        method: dados ? "POST" : "GET",
+        headers,
+        agent: false,
+        ...(cliente === https ? { rejectUnauthorized: true } : {}),
+      },
       (resposta) => {
         function falhar(erro) {
           rejeitar(erro);
           requisicao.destroy();
         }
-        if ([401, 403].includes(resposta.statusCode))
-          return falhar(indisponivel("correios-autenticacao"));
+        if ([401, 403].includes(resposta.statusCode)) {
+          const erro = indisponivel("correios-autenticacao");
+          erro.tokenRecusado = resposta.statusCode === 401;
+          return falhar(erro);
+        }
+        if (resposta.statusCode === 429)
+          return falhar(indisponivel("correios-limite-requisicoes"));
         if (rastreamento && resposta.statusCode === 404)
           return falhar(semRastreamento());
         if (![200, 201, 206].includes(resposta.statusCode))
           return falhar(indisponivel());
         if (
-          !/^application\/json\b/i.test(
+          !/^application\/json(?:\s*;|$)/i.test(
             resposta.headers["content-type"] || "",
           ) ||
           Number(resposta.headers["content-length"]) > LIMITE_RESPOSTA
@@ -58,7 +70,7 @@ function requisitarJson(url, { autorizacao, corpo, ate, rastreamento }) {
         resposta.on("error", () => rejeitar(indisponivel()));
         resposta.on("end", () => {
           try {
-            resolver(JSON.parse(Buffer.concat(partes).toString("utf8")));
+            resolver(JSON.parse(utf8.decode(Buffer.concat(partes))));
           } catch {
             rejeitar(respostaInvalida());
           }
@@ -90,8 +102,8 @@ function indexar(resposta, solicitados) {
     )
       throw respostaInvalida();
     if (linha.txErro != null && linha.txErro !== "") {
-      if (typeof linha.txErro !== "string" || !restricoes.test(linha.txErro))
-        throw indisponivel();
+      if (typeof linha.txErro !== "string") throw respostaInvalida();
+      if (!restricoes.test(linha.txErro)) throw indisponivel();
       porCodigo.set(linha.coProduto, null);
     } else {
       porCodigo.set(linha.coProduto, linha);
@@ -167,11 +179,9 @@ function interpretarRastro(resposta, codigo) {
   )
     throw respostaInvalida();
   const objeto = objetos[0];
-  if (objeto.mensagem) {
-    if (
-      typeof objeto.mensagem === "string" &&
-      /não (?:encontrad|localizad|consta)|inexistente/i.test(objeto.mensagem)
-    ) {
+  if (objeto.mensagem != null && objeto.mensagem !== "") {
+    if (typeof objeto.mensagem !== "string") throw respostaInvalida();
+    if (/não (?:encontrad|localizad|consta)|inexistente/i.test(objeto.mensagem)) {
       throw semRastreamento();
     }
     throw indisponivel();
@@ -221,39 +231,55 @@ function criarCorreiosApi(configuracao, requisitar = requisitarJson) {
     usuario,
     acesso,
     cartao,
+    contrato,
+    dr,
     modalidades,
     timeout: tempo,
   } = configuracao;
   const basic =
     "Basic " + Buffer.from(usuario + ":" + acesso).toString("base64");
   const servicos = Object.entries(modalidades);
+  const escopoToken = { numero: cartao };
+  const escopoPreco = {};
+  if (contrato) escopoToken.contrato = contrato;
+  if (dr != null) {
+    escopoToken.dr = dr;
+    escopoPreco.nuDR = dr;
+    if (contrato) escopoPreco.nuContrato = contrato;
+  }
   let credencial;
   let autenticando;
 
   function autenticar(ate) {
-    if (credencial?.expiraEm > Date.now() + 30000) return credencial;
+    const agora = Date.now();
+    if (ate <= agora) throw timeout();
+    if (credencial?.expiraEm > agora + 30000) return credencial;
     if (!autenticando) {
       autenticando = requisitar(
         new URL("/token/v1/autentica/cartaopostagem", origem),
         {
           autorizacao: basic,
-          corpo: { numero: cartao },
+          corpo: escopoToken,
           ate,
         },
       )
         .then((dados) => {
-          const { token, expiraEm: validade } = dados || {};
+          const { token, expiraEm: validade, zoneOffset } = dados || {};
           if (
             typeof token !== "string" ||
             !/^[A-Za-z0-9._~+/=-]{1,8192}$/.test(token) ||
             !dataValida(validade)
           )
             throw respostaInvalida();
-          const expiraEm = Date.parse(
-            validade.length === 19 || /\.\d+$/.test(validade)
-              ? validade + "-03:00"
-              : validade,
-          );
+          const dataSemFuso = !/(?:Z|[+-]\d{2}:\d{2})$/.test(validade);
+          const fuso = zoneOffset ?? "-03:00";
+          if (
+            dataSemFuso &&
+            (typeof fuso !== "string" || !/^(?:Z|[+-]\d{2}:\d{2})$/.test(fuso))
+          )
+            throw respostaInvalida();
+          const expiraEm = Date.parse(dataSemFuso ? validade + fuso : validade);
+          if (!Number.isFinite(expiraEm)) throw respostaInvalida();
           if (expiraEm <= Date.now())
             throw indisponivel("correios-autenticacao");
           credencial = { autorizacao: "Bearer " + token, expiraEm };
@@ -266,26 +292,24 @@ function criarCorreiosApi(configuracao, requisitar = requisitarJson) {
     return autenticando;
   }
 
-  async function enviar(caminho, autenticacao, opcoes) {
+  async function enviar(caminho, opcoes, podeRenovar = true) {
+    const autenticacao = await autenticar(opcoes.ate);
     try {
       return await requisitar(new URL(caminho, origem), {
         ...opcoes,
         autorizacao: autenticacao.autorizacao,
       });
     } catch (erro) {
-      if (
-        erro.codigo === "correios-autenticacao" &&
-        credencial === autenticacao
-      )
-        credencial = null;
-      throw erro;
+      if (!erro.tokenRecusado) throw erro;
+      if (credencial === autenticacao) credencial = null;
+      if (!podeRenovar) throw erro;
+      return enviar(caminho, opcoes, false);
     }
   }
 
   return {
     async cotar({ cepOrigem, cepDestino, pacote }) {
       const ate = Date.now() + tempo;
-      const autenticacao = await autenticar(ate);
       const parametrosPrazo = servicos.map(([, coProduto], i) => ({
         coProduto,
         nuRequisicao: String(i + 1),
@@ -294,6 +318,7 @@ function criarCorreiosApi(configuracao, requisitar = requisitarJson) {
       }));
       const parametrosProduto = parametrosPrazo.map((parametro) => ({
         ...parametro,
+        ...escopoPreco,
         psObjeto: String(pacote.pesoGr),
         tpObjeto: "2",
         comprimento: String(pacote.comprimentoCm),
@@ -301,11 +326,11 @@ function criarCorreiosApi(configuracao, requisitar = requisitarJson) {
         altura: String(pacote.alturaCm),
       }));
       const [precos, prazos] = await Promise.all([
-        enviar("/preco/v1/nacional", autenticacao, {
+        enviar("/preco/v1/nacional", {
           ate,
           corpo: { idLote: "1", parametrosProduto },
         }),
-        enviar("/prazo/v1/nacional", autenticacao, {
+        enviar("/prazo/v1/nacional", {
           ate,
           corpo: { idLote: "1", parametrosPrazo },
         }),
@@ -319,10 +344,8 @@ function criarCorreiosApi(configuracao, requisitar = requisitarJson) {
     async rastrear(valor) {
       const codigo = validarRastreamento(valor);
       const ate = Date.now() + tempo;
-      const autenticacao = await autenticar(ate);
       const resposta = await enviar(
         "/srorastro/v1/objetos/" + codigo + "?resultado=T",
-        autenticacao,
         { ate, rastreamento: true },
       );
       return interpretarRastro(resposta, codigo);

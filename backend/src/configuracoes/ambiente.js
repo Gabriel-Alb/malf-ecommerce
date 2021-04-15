@@ -104,6 +104,8 @@ function configurarCorreios(fonte, nome) {
   const usuario = fonte.CORREIOS_USUARIO || "";
   const acesso = fonte.CORREIOS_CODIGO_ACESSO || "";
   const cartao = fonte.CORREIOS_CARTAO_POSTAGEM || "";
+  const contrato = fonte.CORREIOS_CONTRATO || "";
+  const dr = fonte.CORREIOS_DR || "";
   const pac = fonte.CORREIOS_CODIGO_PAC || "";
   const sedex = fonte.CORREIOS_CODIGO_SEDEX || "";
   if (
@@ -119,14 +121,22 @@ function configurarCorreios(fonte, nome) {
       "Configure as credenciais, o cartão e os códigos distintos de PAC e SEDEX em CORREIOS_*.",
     );
   }
+  if (
+    (contrato && !/^\d{1,20}$/.test(contrato)) ||
+    (dr && !/^\d{1,2}$/.test(dr))
+  ) {
+    throw new Error("Confira CORREIOS_CONTRATO e CORREIOS_DR.");
+  }
   return {
     modo,
     origem: destino,
     usuario,
     acesso,
     cartao,
+    contrato,
+    dr: dr === "" ? null : Number(dr),
     modalidades: { pac, sedex },
-    timeout: opcional(fonte.CORREIOS_TIMEOUT, 1, 15000) || 3500,
+    timeout: inteiro(fonte.CORREIOS_TIMEOUT, 3500, "CORREIOS_TIMEOUT", 1, 15000),
   };
 }
 
@@ -245,7 +255,8 @@ function lerAmbiente(fonte = process.env) {
       cepOrigem: fonte.CORREIOS_CEP_ORIGEM,
       timeout: opcional(fonte.CORREIOS_TIMEOUT, 1, 15000) || 3500,
       validadeMs:
-        (opcional(fonte.FRETE_VALIDADE_COTACAO, 1, 3600) || 900) * 1000,
+        inteiro(fonte.FRETE_VALIDADE_COTACAO, 900, "FRETE_VALIDADE_COTACAO", 1, 3600) *
+        1000,
       embalagemGr: opcional(fonte.FRETE_EMBALAGEM_PESO_GR, 1, 30000),
       espessuraMm: opcional(fonte.FRETE_EMBALAGEM_ESPESSURA_MM, 1, 500),
     },
