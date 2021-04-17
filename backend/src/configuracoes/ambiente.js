@@ -44,8 +44,10 @@ function opcional(valor, minimo, maximo) {
     : null;
 }
 
-function configurarPagamento(fonte, urlBackend) {
-  const protocolo = fonte.MERCADO_PAGO_PROTOCOLO || "ipn";
+function configurarPagamento(fonte, nome, urlFrontend, urlBackend) {
+  const ambiente = fonte.MERCADO_PAGO_AMBIENTE || (nome === "teste" ? "teste" : "sandbox");
+  const comercial = ["homologacao", "producao"].includes(ambiente);
+  const protocolo = fonte.MERCADO_PAGO_PROTOCOLO || (comercial ? "webhook" : "ipn");
   const segredoWebhook = fonte.MERCADO_PAGO_SEGREDO_WEBHOOK || "";
   const conta = fonte.MERCADO_PAGO_IDENTIFICADOR_CONTA || "";
   const token = fonte.MERCADO_PAGO_ACCESS_TOKEN || "";
@@ -55,14 +57,28 @@ function configurarPagamento(fonte, urlBackend) {
   const notificacaoValida =
     !notificacao ||
     (notificacao === destinoEsperado && notificacao.startsWith("https://"));
-  const habilitado =
-    fonte.PAGAMENTO_HABILITADO === "true" &&
+  const origensComerciais = [urlFrontend, urlBackend].every((origem) => {
+    const url = new URL(origem);
+    return url.protocol === "https:" && !ENDERECOS_LOCAIS.includes(url.hostname);
+  });
+  const configuracaoValida =
     /^[1-9]\d{0,29}$/.test(conta) &&
     ["ipn", "webhook"].includes(protocolo) &&
     (protocolo !== "webhook" || segredoWebhook.length >= 32) &&
-    notificacaoValida;
+    notificacaoValida &&
+    ((nome === "teste" && ambiente === "teste" && !token) ||
+      (nome === "desenvolvimento" && (
+        (ambiente === "sandbox" && /^TEST-[A-Za-z0-9_-]+$/.test(token)) ||
+        (comercial && /^APP_USR-[A-Za-z0-9_-]+$/.test(token) &&
+          protocolo === "webhook" && origensComerciais)
+      )));
+  const habilitado = fonte.PAGAMENTO_HABILITADO === "true";
+  if (habilitado && !configuracaoValida)
+    throw new Error("Confira o ambiente, as credenciais e as URLs do Mercado Pago.");
   return {
     habilitado,
+    ambiente,
+    comercial,
     protocolo,
     segredoWebhook,
     conta,
@@ -230,7 +246,7 @@ function lerAmbiente(fonte = process.env) {
         1,
         604800,
       ) * 1000,
-    pagamento: configurarPagamento(fonte, urlBackend),
+    pagamento: configurarPagamento(fonte, nome, urlFrontend, urlBackend),
     emails: configurarEmails(fonte, nome, urlFrontend),
     rotinasFinanceiras: {
       expiracaoMs:
