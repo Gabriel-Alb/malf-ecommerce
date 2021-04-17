@@ -68,8 +68,15 @@ executarIntegracao("Rotinas financeiras no PostgreSQL", () => {
     loja.mp.aoConsultar = () => {
       throw new Error("Serviço temporariamente indisponível");
     };
-    await avisoAssinado(loja.app, remoto.id).expect(503);
+    await avisoAssinado(loja.app, remoto.id).expect(200);
+    expect(await loja.pagamentos().processarAvisos()).toEqual({ avisos: 0, erros: 1 });
+    expect((await p.registro()).situacao).toBe("pendente");
     loja.mp.aoConsultar = null;
+    expect(await loja.pagamentos().processarAvisos()).toEqual({ avisos: 0, erros: 0 });
+    await loja.modelos.EventoPagamento.update(
+      { tentarApos: new Date(0) },
+      { where: { tipo: "notificacao", aplicadoEm: null } },
+    );
     const [expirados, conciliados] = await Promise.all([
       Promise.all([loja.pedidos().expirar(), loja.pedidos().expirar()]),
       loja.pagamentos().reconciliar(),

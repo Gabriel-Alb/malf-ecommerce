@@ -1,5 +1,7 @@
 const { executarIntegracao } = require("./apoio/carrinho");
 const { prepararPagamentos, avisoIpn } = require("./apoio/mercado-pago");
+const { lerAmbiente } = require("../src/configuracoes/ambiente");
+const { criarServicoPreferencias } = require("../src/servicos/preferencias-pagamento");
 const {
   itensPreferencia,
   criarServicoPagamentos,
@@ -8,6 +10,7 @@ const {
   centavos,
   enderecoCheckout,
   ErroHttpMercadoPago,
+  criarMercadoPago,
 } = require("../src/servicos/mercado-pago");
 
 test("distribui descontos fracionários exatamente, preserva frete e rejeita destinos externos arbitrários", () => {
@@ -78,6 +81,94 @@ test("só habilita transporte controlado com ambiente explícito de teste", () =
     ).formas(),
   ).toHaveLength(1);
   expect(mock).not.toHaveBeenCalled();
+});
+
+test("separa o transporte controlado, o sandbox legado e os modos comerciais", () => {
+  const fonte = {
+    SESSAO_SEGREDO: "segredo-exclusivo-da-validacao-unitaria",
+    PAGAMENTO_HABILITADO: "true",
+    MERCADO_PAGO_IDENTIFICADOR_CONTA: "123",
+    MERCADO_PAGO_ACCESS_TOKEN: "APP_USR-formato",
+    MERCADO_PAGO_SEGREDO_WEBHOOK: "segredo-exclusivo-da-validacao-unitaria",
+    URL_FRONTEND: "https://loja.example.test",
+    URL_BACKEND: "https://api.example.test",
+  };
+  for (const ambiente of ["homologacao", "producao"]) {
+    const modo = { ...fonte, MERCADO_PAGO_AMBIENTE: ambiente };
+    expect(lerAmbiente(modo).pagamento).toMatchObject({ ambiente, comercial: true, protocolo: "webhook" });
+    for (const alteracao of [
+      { AMBIENTE: "teste" },
+      { AMBIENTE: "demonstracao" },
+      { URL_BACKEND: "http://localhost:3000" },
+      { MERCADO_PAGO_PROTOCOLO: "ipn" },
+      { MERCADO_PAGO_ACCESS_TOKEN: "TEST-formato" },
+    ]) {
+      expect(() => lerAmbiente({ ...modo, ...alteracao })).toThrow("Mercado Pago");
+    }
+  }
+  expect(() => lerAmbiente(fonte)).toThrow("Mercado Pago");
+  expect(lerAmbiente({ ...fonte, MERCADO_PAGO_ACCESS_TOKEN: "TEST-formato" }).pagamento)
+    .toMatchObject({ ambiente: "sandbox", protocolo: "ipn" });
+});
+
+test.each([
+  ["homologacao", ["test_user"], true],
+  ["homologacao", [], false],
+  ["producao", [], true],
+  ["producao", ["test_user"], false],
+])("valida identidade do recebedor em %s com tags %j antes de criar", async (ambiente, tags, permitido) => {
+  const transporte = jest.fn(async (url) => url.pathname === "/users/me"
+    ? { id: 123, site_id: "MLB", tags }
+    : { id: "123-preferencia" });
+  const cliente = criarMercadoPago({ ambiente, comercial: true, conta: "123" }, transporte);
+  if (!permitido) {
+    await expect(cliente.criarPreferencia({})).rejects.toMatchObject({ estadoHttp: 503 });
+    expect(transporte).toHaveBeenCalledTimes(1);
+    return;
+  }
+  await Promise.all([cliente.verificarConta(), cliente.criarPreferencia({})]);
+  expect(transporte.mock.calls.map(([url]) => url.href)).toEqual([
+    "https://api.mercadolibre.com/users/me",
+    "https://api.mercadopago.com/checkout/preferences",
+  ]);
+});
+
+test("valida o link e as condições refletidas antes de vincular uma preferência comercial", async () => {
+  const criadoEm = new Date();
+  const pedido = {
+    id: "1", criadoEm, subtotalCentavos: 100, descontoCentavos: 0,
+    freteCentavos: 100, totalCentavos: 200,
+  };
+  const pagamento = {
+    referenciaExterna: "MALF-referencia",
+    contextoProvedor: { pix: false, parcelas: 2 },
+    preferenciaExpiraEm: new Date(criadoEm.getTime() + 1800000),
+    update: jest.fn(),
+  };
+  const ambiente = {
+    urlBackend: "https://api.example.test",
+    pagamento: { comercial: true, conta: "123", pix: true, parcelas: 3 },
+  };
+  const mercadoPago = { criarPreferencia: jest.fn() };
+  const servico = criarServicoPreferencias({
+    banco: { transaction: (acao) => acao({}) },
+    pedidos: { reservarAlteracao: async () => ({ pedido, pagamento }) },
+    ambiente, mercadoPago, auditar: jest.fn(),
+  });
+  const dados = servico.dados(pedido, pagamento, [{ id: "1", nome: "Peça", quantidade: 1, precoCentavos: 100 }]);
+  expect(dados).toMatchObject({ auto_return: "approved", payment_methods: { installments: 2 } });
+  expect(dados.payment_methods.excluded_payment_types).toContainEqual({ id: "bank_transfer" });
+
+  const id = "123-preferencia";
+  const url = "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=" + id;
+  const resposta = { ...dados, id, collector_id: 123, init_point: url };
+  mercadoPago.criarPreferencia.mockResolvedValueOnce({
+    ...resposta, payment_methods: { ...dados.payment_methods, installments: 3 },
+  }).mockResolvedValueOnce(resposta);
+  await expect(servico.criar(pedido.id, dados)).rejects.toMatchObject({ estadoHttp: 503 });
+  expect(pagamento.update).not.toHaveBeenCalled();
+  await servico.criar(pedido.id, dados);
+  expect(pagamento.update).toHaveBeenCalledWith(expect.objectContaining({ preferenciaId: id, enderecoPagamento: url }), expect.any(Object));
 });
 
 executarIntegracao("Checkout Pro com PostgreSQL isolado", () => {
@@ -181,6 +272,40 @@ executarIntegracao("Checkout Pro com PostgreSQL isolado", () => {
     await avisoIpn(loja.app, remota.id).expect(200);
     await p.iniciar().expect(409);
     await p.cancelar().expect(409);
+  });
+
+  test("isola o checkout vinculado a outra conta e preserva a referência original", async () => {
+    const p = await loja.pedido();
+    const preferencia = await p.abrir();
+    const registro = await p.registro();
+    await registro.update({ contextoProvedor: { ...registro.contextoProvedor, conta: "99" } });
+    const anteriores = loja.mp.criacoes.length;
+    await p.iniciar().expect(409);
+    await p.reconciliar().expect(503);
+    await avisoIpn(loja.app, loja.mp.registrar(preferencia, "approved").id).expect(200);
+    expect(await registro.reload()).toMatchObject({
+      referenciaExterna: preferencia.external_reference,
+      situacao: "pendente",
+    });
+    expect(loja.mp.criacoes).toHaveLength(anteriores);
+  });
+
+  test("preserva o Pix contratado para uma preferência após desativá-lo na captura de novos pedidos", async () => {
+    const p = await loja.pedido();
+    const preferencia = await p.abrir();
+    const registro = await p.registro();
+    expect(registro.contextoProvedor).toMatchObject({ pix: true, parcelas: 3 });
+    loja.ambiente.pagamento.pix = false;
+    try {
+      const remoto = loja.mp.registrar(preferencia, "approved", {
+        payment_type_id: "bank_transfer",
+        payment_method_id: "pix",
+      });
+      await avisoIpn(loja.app, remoto.id).expect(200);
+      expect(await registro.reload()).toMatchObject({ situacao: "aprovado", forma: "pix" });
+    } finally {
+      loja.ambiente.pagamento.pix = true;
+    }
   });
 
   test("retornos de sucesso, falha e pendência não aceitam estado ou identificador da URL", async () => {
