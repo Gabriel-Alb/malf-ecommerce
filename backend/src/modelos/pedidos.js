@@ -86,6 +86,8 @@ module.exports = (definir) => {
     atualizadoNoProvedorEm: { type: Tipos.DATE },
     motivo: { type: Tipos.STRING(80) },
     divergencia: { type: Tipos.STRING(80) },
+    composicaoProvedor: { type: Tipos.JSONB },
+    conciliadoEm: { type: Tipos.DATE },
     cupomConsolidadoEm: { type: Tipos.DATE },
     forma: { type: Tipos.STRING(10) },
     parcelas: { type: Tipos.SMALLINT, allowNull: false },
