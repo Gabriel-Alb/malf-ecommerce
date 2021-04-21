@@ -20,9 +20,12 @@ const {
 } = require("./preferencias-pagamento");
 const {
   estadoFinanceiro,
+  composicaoFinanceira,
   foraDeOrdem,
   ESTADOS_COM_RECEBIMENTO,
 } = require("./estado-pagamento");
+
+const { listarFinanceiro, ultimosEventos } = require("./financeiro");
 
 const ESTADOS_COM_REPETICAO = ["pendente", "recusado", "cancelado", "expirado"];
 const PERIODO_CONFERENCIA = 180 * 24 * 60 * 60 * 1000;
@@ -303,17 +306,24 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     });
   }
 
-  async function buscarDados(id, referenciaEsperada) {
+  async function buscarDados(id, referenciaEsperada, aceitarAusente = false) {
+    const consultadoEm = new Date();
     const remota = await mercadoPago.consultarPagamento(id);
-    if (!remota || typeof remota !== "object" || Array.isArray(remota))
+    if (!(remota === null && aceitarAusente) &&
+      (!remota || typeof remota !== "object" || Array.isArray(remota)))
       throw indisponivel();
-    const referencia = referenciaEsperada || remota.external_reference;
+    const referencia = referenciaEsperada || remota?.external_reference;
     if (!referenciaValida(referencia)) return null;
     const pagamento = await Pagamento.findOne({
       where: { ...filtroEscopo, provedor: PROVEDOR, referenciaExterna: referencia },
       include: ["pedido"],
     });
     if (!pagamento) return null;
+    if (remota === null)
+      return {
+        pedidoId: pagamento.pedidoId, referencia, id, consultadoEm,
+        divergencia: "pagamento-nao-localizado",
+      };
 
     const { pix, parcelas: maximoParcelas } = pagamento.contextoProvedor || contexto;
     const motivo = rotulo(remota.status_detail);
@@ -396,6 +406,9 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       motivo,
       valor,
       reembolsado,
+      consultadoEm,
+      moeda: typeof remota.currency_id === "string" ? rotulo(remota.currency_id.toLowerCase()) : null,
+      composicao: composicaoFinanceira(remota),
     };
   }
 
@@ -460,11 +473,11 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     await pedido.update({ situacao: "excecao-financeira" }, opcoes);
   }
 
-  function ultimoEvento(pagamentoId, id, transaction) {
+  function ultimoEvento(pagamentoId, id, transaction, tipos = "confirmacao") {
     return EventoPagamento.findOne({
       where: {
         pagamentoId,
-        tipo: "confirmacao",
+        tipo: tipos,
         dados: { [Op.contains]: { id } },
       },
       transaction,
@@ -472,7 +485,15 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     });
   }
 
-  async function aplicar(dados) {
+  function divergenciaEmAberto(pagamento, eventos, ignorarId) {
+    if (pagamento.divergencia === "preferencias-duplicadas")
+      return pagamento.divergencia;
+    const abertos = eventos.filter(({ dados }) => dados.id !== ignorarId && dados.divergencia);
+    const encontrado = abertos.find(({ dados }) => dados.divergencia === pagamento.divergencia);
+    return encontrado?.dados.divergencia || abertos[0]?.dados.divergencia || null;
+  }
+
+  async function aplicar(dados, origem = "mercado-pago") {
     const {
       id,
       referencia,
@@ -485,23 +506,27 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       valor,
       reembolsado: reembolsoInformado,
     } = dados;
-    const eventoExterno =
-      "estado:" +
-      chave(
-        id,
-        referencia,
-        atualizado,
-        aprovado,
-        situacao,
-        motivo,
-        dados.divergencia,
-        dados.preferencia,
-        valor,
-        reembolsoInformado,
-        forma,
-        parcelas,
-      );
+    const impressao = chave(
+      id,
+      referencia,
+      atualizado,
+      aprovado,
+      situacao,
+      motivo,
+      dados.divergencia,
+      dados.preferencia,
+      valor,
+      reembolsoInformado,
+      forma,
+      parcelas,
+      dados.moeda,
+      dados.composicao,
+    );
     return banco.transaction(async (transaction) => {
+      if (!dados.divergencia)
+        await banco.query("SELECT pg_advisory_xact_lock(hashtext('malf:pagamento:' || $id))", {
+          bind: { id }, transaction,
+        });
       const estado = await pedidos.reservarAlteracao(
         dados.pedidoId,
         null,
@@ -511,12 +536,16 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       const opcoes = { transaction };
       if (pagamento.referenciaExterna !== referencia || !mesmoEscopo(pagamento.contextoProvedor))
         return false;
-      const anterior = await EventoPagamento.findOne({
+      const recente = await ultimoEvento(pagamento.id, id, transaction, ["confirmacao", "divergencia"]);
+      if (recente?.dados.impressao === impressao) return false;
+      const eventoExterno = "estado:v2:" + chave(impressao, recente?.id);
+      const repetido = await EventoPagamento.findOne({
         ...opcoes,
         where: { provedor: PROVEDOR, eventoExterno },
       });
-      if (anterior) return false;
-      const ultimo = await ultimoEvento(pagamento.id, id, transaction);
+      if (repetido) return false;
+      const ultimo = recente?.tipo === "confirmacao"
+        ? recente : await ultimoEvento(pagamento.id, id, transaction);
       const preservarReembolso =
         situacao === "contestado" &&
         ultimo?.dados.reembolsado > reembolsoInformado;
@@ -533,66 +562,82 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       let tipo = "confirmacao";
       if (!divergencia && pagamento.preferenciaId !== dados.preferencia)
         divergencia = "tentativa-divergente";
-      if (atualizado && data(ultimo?.dados.atualizado) > atualizado) {
+      if (!divergencia && !mesmo && await Pagamento.findOne({
+        ...opcoes, attributes: ["id"], where: { pagamentoExterno: id },
+      })) divergencia = "cobranca-vinculada-a-outro-pedido";
+      const estadoAnterior = data(recente?.dados.atualizado) || data(ultimo?.dados.atualizado);
+      const consultaAnterior = data(recente?.dados.consultadoEm);
+      const desatualizado =
+        (atualizado && estadoAnterior > atualizado) ||
+        ((!atualizado || !estadoAnterior || estadoAnterior.getTime() === atualizado.getTime()) &&
+          consultaAnterior > dados.consultadoEm);
+      if (desatualizado) {
         tipo = "ignorado";
       } else if (divergencia) {
         tipo = "divergencia";
-        if (pagamento.divergencia !== "preferencias-duplicadas")
-          await pagamento.update({ divergencia }, opcoes);
       } else if (
         foraDeOrdem(ultimo?.dados, { situacao, atualizado, reembolsado })
       ) {
         tipo = "ignorado";
-      } else if (confirmadoAntes && !mesmo) {
-        if (["aprovado", "estorno-parcial", "contestado"].includes(situacao)) {
-          divergencia = "pagamento-duplicado";
-          await pagamento.update({ divergencia }, opcoes);
-          await bloquearExpedicao(estado, transaction);
+      } else {
+        if (pagamento.divergencia && recente?.tipo === "divergencia") {
+          const eventos = await ultimosEventos(banco, pagamento.id, transaction);
+          const restante = divergenciaEmAberto(pagamento, eventos, id);
+          await pagamento.update({ divergencia: restante }, opcoes);
         }
-      } else if (
-        recebeu ||
-        (pedido.situacao === "aguardando-pagamento" &&
-          (mesmo ||
-            !pagamento.pagamentoExterno ||
-            !["pendente", "em-analise"].includes(pagamento.situacao)))
-      ) {
-        if (recebeu && !confirmadoAntes) {
-          const confirmado =
-            situacao === "aprovado" &&
-            (await confirmarReserva(pedido, pagamento, dados, transaction));
-          if (!confirmado) {
-            if (situacao === "aprovado")
-              divergencia = pagamento.divergencia
-                ? "aprovacao-com-divergencia"
-                : "aprovacao-sem-reserva";
-            else divergencia = "reversao-sem-confirmacao";
-            // Libera eventual reserva ainda ativa antes de tirar o pedido da rotina de expiração.
-            await pedidos.liberar(estado, "cancelado", new Date(), transaction);
+        if (confirmadoAntes && !mesmo) {
+          if (["aprovado", "estorno-parcial", "contestado"].includes(situacao)) {
+            divergencia = "pagamento-duplicado";
             await bloquearExpedicao(estado, transaction);
           }
         } else if (
-          recebeu &&
-          mesmo &&
-          situacao !== "aprovado" &&
-          atual !== situacao
+          recebeu ||
+          (pedido.situacao === "aguardando-pagamento" &&
+            (mesmo ||
+              !pagamento.pagamentoExterno ||
+              !["pendente", "em-analise"].includes(pagamento.situacao)))
         ) {
-          await bloquearExpedicao(estado, transaction);
+          if (recebeu && !confirmadoAntes) {
+            const confirmado =
+              situacao === "aprovado" &&
+              (await confirmarReserva(pedido, pagamento, dados, transaction));
+            if (!confirmado) {
+              if (situacao === "aprovado")
+                divergencia = pagamento.divergencia
+                  ? "aprovacao-com-divergencia"
+                  : "aprovacao-sem-reserva";
+              else divergencia = "reversao-sem-confirmacao";
+              // Libera eventual reserva ainda ativa antes de tirar o pedido da rotina de expiração.
+              await pedidos.liberar(estado, "cancelado", new Date(), transaction);
+              await bloquearExpedicao(estado, transaction);
+            }
+          } else if (
+            recebeu &&
+            mesmo &&
+            situacao !== "aprovado" &&
+            atual !== situacao
+          ) {
+            await bloquearExpedicao(estado, transaction);
+          }
+          if (preservarReembolso && !divergencia)
+            divergencia = "reembolso-divergente";
+          if (!divergencia && mesmo && situacao !== "estornado" &&
+            ["aprovacao-sem-reserva", "aprovacao-com-divergencia", "reversao-sem-confirmacao"].includes(ultimo?.dados.divergencia))
+            divergencia = ultimo.dados.divergencia;
+          await pagamento.update(
+            {
+              pagamentoExterno: id,
+              situacao,
+              forma,
+              parcelas,
+              motivo,
+              atualizadoNoProvedorEm: atualizado,
+              aprovadoEm: recebeu ? pagamento.aprovadoEm || aprovado : null,
+              composicaoProvedor: { ...dados.composicao, reembolsadoCentavos: reembolsado },
+            },
+            opcoes,
+          );
         }
-        if (preservarReembolso && !divergencia)
-          divergencia = "reembolso-divergente";
-        await pagamento.update(
-          {
-            pagamentoExterno: id,
-            situacao,
-            forma,
-            parcelas,
-            motivo,
-            atualizadoNoProvedorEm: atualizado,
-            aprovadoEm: recebeu ? pagamento.aprovadoEm || aprovado : null,
-            ...(divergencia ? { divergencia } : {}),
-          },
-          opcoes,
-        );
       }
       const resumo = {
         id,
@@ -603,6 +648,11 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
         divergencia,
         atualizado,
         aprovado,
+        consultadoEm: dados.consultadoEm,
+        moeda: dados.moeda,
+        composicao: dados.composicao,
+        impressao,
+        origem,
       };
       await EventoPagamento.create(
         {
@@ -615,15 +665,21 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
         },
         opcoes,
       );
-      await auditar(pedido, "pagamento-" + tipo, resumo, transaction);
+      if (tipo !== "ignorado" && (divergencia || pagamento.divergencia)) {
+        const eventos = await ultimosEventos(banco, pagamento.id, transaction);
+        await pagamento.update({ divergencia: divergenciaEmAberto(pagamento, eventos) }, opcoes);
+      }
+      await auditar(pedido, "pagamento-" + tipo, {
+        ...resumo,
+        anterior: ultimo ? {
+          situacao: ultimo.dados.situacao,
+          valor: ultimo.dados.valor,
+          reembolsado: ultimo.dados.reembolsado,
+          composicao: ultimo.dados.composicao,
+        } : null,
+      }, transaction);
       return true;
     });
-  }
-
-  async function processarPagamento(id, referencia) {
-    const dados = await buscarDados(id, referencia);
-    if (!dados) return false;
-    return aplicar(dados);
   }
 
   async function buscarAviso({ recurso, id, referencia }) {
@@ -657,7 +713,9 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     await notificacoes.receber(aviso);
   }
 
-  async function reconciliarPagamento(pagamento) {
+  async function reconciliarPagamento(pagamento, usuarioId = null) {
+    const inicio = new Date();
+    const encontrados = new Set();
     if (
       !enderecoDaPreferencia(
         pagamento.enderecoPagamento,
@@ -685,9 +743,35 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       for (const item of busca.results) {
         const id = idNumerico(item?.id);
         if (!id) throw indisponivel();
-        await processarPagamento(id, pagamento.referenciaExterna);
+        if (encontrados.has(id)) throw indisponivel();
+        encontrados.add(id);
+        const dados = await buscarDados(id, pagamento.referenciaExterna);
+        if (dados) await aplicar(dados, "conciliacao");
       }
-      if (offset + LOTE >= total) return;
+      if (offset + LOTE >= total) {
+        const conhecidos = await ultimosEventos(banco, pagamento.id, undefined, true);
+        const ids = new Set(conhecidos.map(({ dados }) => dados.id));
+        if (pagamento.pagamentoExterno) ids.add(pagamento.pagamentoExterno);
+        for (const id of ids) {
+          if (encontrados.has(id)) continue;
+          const dados = await buscarDados(id, pagamento.referenciaExterna, true);
+          if (dados) await aplicar(dados, "conciliacao");
+        }
+        return banco.transaction(async (transaction) => {
+          const { pedido, pagamento: atual } = await pedidos.reservarAlteracao(
+            pagamento.pedidoId, null, transaction,
+          );
+          if (atual.referenciaExterna !== pagamento.referenciaExterna || !mesmoEscopo(atual.contextoProvedor))
+            throw indisponivel();
+          if (!atual.conciliadoEm || atual.conciliadoEm < inicio)
+            await atual.update({ conciliadoEm: inicio }, { transaction });
+          if (usuarioId)
+            await auditar(pedido, "conciliacao-solicitada", {
+              conciliadoEm: atual.conciliadoEm, divergencia: atual.divergencia,
+            }, transaction, usuarioId);
+          return { conciliadoEm: atual.conciliadoEm };
+        });
+      }
     }
     throw indisponivel();
   }
@@ -702,7 +786,7 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       exigirDisponibilidade();
       if (!mesmoEscopo(pedido.pagamento.contextoProvedor)) throw indisponivel();
       pedido.pagamento.pedido = pedido;
-      await reconciliarPagamento(pedido.pagamento);
+      await reconciliarPagamento(pedido.pagamento, usuarioId);
     }
     return consultar(id, usuarioId);
   }
@@ -764,7 +848,7 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
         },
         include: ["pedido"],
       },
-      reconciliarPagamento,
+      (pagamento) => reconciliarPagamento(pagamento),
       registrarErro,
       "consultados",
       resultado,
@@ -776,32 +860,48 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     usuario.perfil === "administrador" &&
     (config.responsaveisEstorno || []).includes(String(usuario.id));
 
+  async function exigirResponsavel(usuario, transaction) {
+    const ator = await Usuario.findByPk(usuario.id, {
+      transaction,
+      lock: transaction.LOCK.NO_KEY_UPDATE,
+    });
+    if (
+      !ator?.ativo ||
+      ator.versaoSessao !== usuario.versaoSessao ||
+      !podeSolicitarEstorno(ator)
+    ) {
+      throw new ErroAplicacao(
+        403,
+        "permissao-insuficiente",
+        "Acesso financeiro necessário.",
+      );
+    }
+  }
+
+  async function reconciliarAdministrativamente(id, usuario) {
+    await banco.transaction((transaction) => exigirResponsavel(usuario, transaction));
+    exigirDisponibilidade();
+    const pagamento = await Pagamento.findOne({
+      where: { ...filtroEscopo, pedidoId: id, provedor: PROVEDOR },
+      include: ["pedido"],
+    });
+    if (!pagamento) throw faltouPedido();
+    return reconciliarPagamento(pagamento, usuario.id);
+  }
+
   async function solicitarEstorno(id, usuario, externo) {
     return banco.transaction(async (transaction) => {
-      const ator = await Usuario.findByPk(usuario.id, {
-        transaction,
-        lock: transaction.LOCK.NO_KEY_UPDATE,
-      });
+      await exigirResponsavel(usuario, transaction);
+      const { pedido, pagamento } = await pedidos.reservarAlteracao(id, null, transaction);
+      if (!pagamento || pagamento.provedor !== PROVEDOR || !mesmoEscopo(pagamento.contextoProvedor))
+        throw conflito("estorno-nao-permitido", "Este pagamento não está disponível para solicitação de estorno.");
+      const where = { provedor: PROVEDOR, eventoExterno: "solicitacao-estorno:" + externo };
+      const existente = await EventoPagamento.findOne({ where, transaction });
+      if (existente && String(existente.pagamentoId) === String(pagamento.id))
+        return { solicitadoEm: existente.criadoEm, pagamentoExterno: externo };
+      const ultimo = await ultimoEvento(pagamento.id, externo, transaction, ["confirmacao", "divergencia"]);
       if (
-        !ator?.ativo ||
-        ator.versaoSessao !== usuario.versaoSessao ||
-        !podeSolicitarEstorno(ator)
-      ) {
-        throw new ErroAplicacao(
-          403,
-          "permissao-insuficiente",
-          "Acesso financeiro necessário.",
-        );
-      }
-      const { pedido, pagamento } = await pedidos.reservarAlteracao(
-        id,
-        null,
-        transaction,
-      );
-      const ultimo =
-        pagamento && (await ultimoEvento(pagamento.id, externo, transaction));
-      if (
-        !ultimo ||
+        existente || ultimo?.tipo !== "confirmacao" ||
         !["aprovado", "estorno-parcial"].includes(ultimo.dados.situacao)
       ) {
         throw conflito(
@@ -810,14 +910,15 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
         );
       }
       const [registro, criado] = await EventoPagamento.findOrCreate({
-        where: {
-          provedor: PROVEDOR,
-          eventoExterno: "solicitacao-estorno:" + externo,
-        },
+        where,
         defaults: {
           pagamentoId: pagamento.id,
           tipo: "solicitacao-estorno",
-          dados: { id: externo },
+          dados: {
+            id: externo, usuarioId: String(usuario.id),
+            reembolsado: ultimo.dados.reembolsado,
+            valor: ultimo.dados.valor - ultimo.dados.reembolsado,
+          },
           aplicadoEm: new Date(),
         },
         transaction,
@@ -826,7 +927,7 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
         await auditar(
           pedido,
           "estorno-solicitado",
-          { id: externo },
+          registro.dados,
           transaction,
           usuario.id,
         );
@@ -840,6 +941,8 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     iniciar,
     notificar,
     reconciliarPedido,
+    reconciliarAdministrativamente,
+    listarFinanceiro: (filtros) => listarFinanceiro(banco, filtroEscopo, filtros),
     reconciliar,
     processarAvisos,
     solicitarEstorno,

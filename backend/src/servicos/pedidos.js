@@ -1,9 +1,10 @@
 const { TIPOS_EMAIL } = require("./notificacoes-email");
 const { randomBytes } = require("crypto");
-const { Op, QueryTypes } = require("sequelize");
+const { Op, QueryTypes, Transaction } = require("sequelize");
 const { bloquearEstoque, movimentarReservado } = require("./estoque");
 const { sessaoObrigatoria } = require("../intermediarios/autenticacao");
 const ErroAplicacao = require("../utilitarios/erros");
+const { historicoFinanceiro } = require("./financeiro");
 
 const PASSOS_EXPEDICAO = {
   pago: "preparando",
@@ -121,7 +122,6 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
     Envio,
     Cupom,
     RegistroAuditoria,
-    EventoPagamento,
   } = banco.models;
 
   async function criar(usuario, compra, snapshot, agora, transaction) {
@@ -262,6 +262,9 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
   }
 
   async function detalhe(id, usuarioId, transaction) {
+    if (usuarioId == null && !transaction)
+      return banco.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+        (transacao) => detalhe(id, usuarioId, transacao));
     const pedido = await Pedido.findOne({
       where: { id, ...(usuarioId == null ? {} : { usuarioId }) },
       transaction,
@@ -273,8 +276,8 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
       order: [[{ model: ItemPedido, as: "itens" }, "id", "ASC"]],
     });
     if (!pedido) throw naoEncontrado();
-    const detalhe = detalhar(pedido, usuarioId == null);
-    if (usuarioId != null || !pedido.pagamento) return detalhe;
+    const resposta = detalhar(pedido, usuarioId == null);
+    if (usuarioId != null || !pedido.pagamento) return resposta;
     const {
       forma,
       situacao,
@@ -283,16 +286,13 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
       aprovadoEm,
       motivo,
       divergencia,
+      provedor,
+      contextoProvedor,
+      conciliadoEm,
+      composicaoProvedor,
     } = pedido.pagamento;
-    const eventos = await EventoPagamento.findAll({
-      where: { pagamentoId: pedido.pagamento.id },
-      attributes: ["id", "tipo", "dados", "criadoEm"],
-      order: [["id", "DESC"]],
-      limit: 50,
-      transaction,
-    });
     return {
-      ...detalhe,
+      ...resposta,
       financeiro: {
         forma,
         situacao,
@@ -301,7 +301,15 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
         aprovadoEm,
         motivo,
         divergencia,
-        eventos,
+        provedor,
+        ambiente: contextoProvedor?.ambiente ?? null,
+        conciliadoEm,
+        composicaoProvedor,
+        composicaoPedido: {
+          brutoCentavos: pedido.subtotalCentavos, descontoCentavos: pedido.descontoCentavos,
+          freteCentavos: pedido.freteCentavos, totalCentavos: pedido.totalCentavos,
+        },
+        ...(await historicoFinanceiro(banco, pedido.pagamento, transaction)),
       },
     };
   }
