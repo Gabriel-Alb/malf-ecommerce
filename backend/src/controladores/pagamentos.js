@@ -7,6 +7,8 @@ const {
 const { RETORNOS } = require("../servicos/pagamentos");
 const { idNumerico } = require("../servicos/mercado-pago");
 const ErroAplicacao = require("../utilitarios/erros");
+const { invalidar } = require("../validacoes/produtos");
+const { validarFiltros } = require("../validacoes/pedidos");
 
 module.exports = (pagamentos, ambiente) => {
   const pedido = (req) => idValido(req.params.id, "pedidoId");
@@ -49,6 +51,17 @@ module.exports = (pagamentos, ambiente) => {
           : avisoLegado(req.query);
       await pagamentos.notificar(aviso);
       res.sendStatus(200);
+    },
+    async listarFinanceiro(req, res) {
+      const { inicio, fim, pagamento, pagina, porPagina, fila = "" } = req.query;
+      if (!["", "conciliacao", "estorno"].includes(fila))
+        invalidar("fila", "Selecione uma fila financeira válida.");
+      const filtros = validarFiltros({ inicio, fim, pagamento, pagina, porPagina }, true);
+      res.json(await pagamentos.listarFinanceiro({ ...filtros, fila }));
+    },
+    async reconciliarAdministrativamente(req, res) {
+      semDados(req.body);
+      res.json(await pagamentos.reconciliarAdministrativamente(pedido(req), req.usuario));
     },
     async solicitarEstorno(req, res) {
       const externo = idNumerico(req.body?.pagamentoExterno);
