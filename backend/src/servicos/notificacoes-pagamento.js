@@ -79,6 +79,7 @@ function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar, escopoP
     if (confirmados.length) {
       const evento = await registrar(aviso, confirmados);
       if (!evento.aplicadoEm) await processar(evento, confirmados);
+      else for (const pagamento of confirmados) await aplicar(pagamento);
     }
   }
 

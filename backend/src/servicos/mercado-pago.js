@@ -159,6 +159,7 @@ function criarMercadoPago(configuracao, transporte) {
 
   function buscar(caminho, referencia, limite, deslocamento = 0) {
     const consulta = new URLSearchParams({
+      ...(caminho === "/v1/payments/search" ? { sort: "id", criteria: "asc" } : {}),
       external_reference: referencia,
       limit: limite,
       offset: deslocamento,
