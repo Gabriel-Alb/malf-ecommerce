@@ -51,6 +51,8 @@ export function criarServicoAdministracao(http) {
       }),
     removerProduto: (id) =>
       http.solicitar(recurso("produtos", id), { metodo: "DELETE" }),
+    reconciliarPagamento: (id) =>
+      http.solicitar(recurso('pedidos', id) + '/pagamento/reconciliacao', { metodo: 'POST' }),
     async atualizarPedido({ id, ...dados }) {
       return {
         resultado: await http.solicitar(recurso("pedidos", id), {
