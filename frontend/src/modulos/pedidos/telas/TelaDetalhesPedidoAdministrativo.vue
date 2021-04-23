@@ -67,7 +67,8 @@
         <section class="painel-administrativo p-4 sm:p-6">
           <h2 class="titulo-secao-administrativa mb-3">Pagamento</h2>
           <IndicadorSituacao :situacao="pedido.situacaoPagamento" pagamento />
-          <FinanceiroPedido v-if="pedido.financeiro" :pedido-id="String(pedido.id)" :dados="pedido.financeiro" />
+          <FinanceiroPedido v-if="pedido.financeiro" :pedido-id="String(pedido.id)" :dados="pedido.financeiro"
+            @atualizado="pedidoAtual = $event" />
           <p v-else-if="pedido.formaPagamento" class="mt-3 text-sm">{{ pedido.formaPagamento }}<span
               v-if="pedido.parcelas > 1"> · {{ pedido.parcelas }} parcelas</span></p>
           <p v-if="pedido.cupom" class="mt-3 text-sm">Cupom {{ pedido.cupom }} · {{ formatarPreco(pedido.desconto) }} de

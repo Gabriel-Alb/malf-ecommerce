@@ -89,6 +89,13 @@ export default {
       },
     },
     {
+      path: 'financeiro',
+      name: 'financeiro-administrativo',
+      component: () =>
+        import('@/modulos/pagamentos/telas/TelaFinanceiroAdministrativo.vue'),
+      meta: { titulo: 'Financeiro — MALF' },
+    },
+    {
       path: "notificacoes",
       name: "notificacoes-administrativas",
       component: () =>
