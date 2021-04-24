@@ -138,7 +138,22 @@ module.exports = (definir) => {
     },
     postadoEm: { type: Tipos.DATE },
     entregueEm: { type: Tipos.DATE },
+    responsavelId: { type: Tipos.BIGINT },
+    rastreamentoAtualizadoEm: { type: Tipos.DATE },
+    ultimoEstadoCorreiosEm: { type: Tipos.DATE },
   });
+
+  definir("MovimentacaoEnvio", "movimentacoes_envios", {
+    id: { type: Tipos.BIGINT, primaryKey: true, autoIncrement: true },
+    envioId: { type: Tipos.BIGINT, allowNull: false },
+    chave: { type: Tipos.STRING(100), allowNull: false },
+    origem: { type: Tipos.STRING(16), allowNull: false },
+    tipo: { type: Tipos.STRING(24), allowNull: false },
+    descricao: { type: Tipos.STRING(500) },
+    localizacao: { type: Tipos.STRING(380) },
+    usuarioId: { type: Tipos.BIGINT },
+    ocorridoEm: { type: Tipos.DATE, allowNull: false },
+  }, { updatedAt: false });
 
   definir("IdempotenciaPedido", "idempotencias_pedidos", {
     id: {

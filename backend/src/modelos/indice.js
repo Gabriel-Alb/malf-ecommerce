@@ -203,6 +203,7 @@ function definirModelos(banco) {
   );
   vincularUnico("Pagamento", "Pedido", "pedidoId", "pedido", "pagamento");
   vincularUnico("Envio", "Pedido", "pedidoId", "pedido", "envio");
+  vincular("MovimentacaoEnvio", "Usuario", "usuarioId", "operador", null, "SET NULL");
   vincularUnico(
     "IdempotenciaPedido",
     "Pedido",
