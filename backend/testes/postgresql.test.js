@@ -79,7 +79,7 @@ executarIntegracao("PostgreSQL isolado e migrado", () => {
     const [linhas] = await banco.query(`
       SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'
     `);
-    expect(Object.keys(modelos)).toHaveLength(24);
+    expect(Object.keys(modelos)).toHaveLength(25);
     for (const modelo of Object.values(modelos)) {
       const tabela = modelo.getTableName();
       const colunas = linhas

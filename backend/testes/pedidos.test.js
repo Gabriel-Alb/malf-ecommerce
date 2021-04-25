@@ -279,12 +279,17 @@ executarIntegracao("Pedidos e reservas com PostgreSQL", () => {
     await admin.entrar(await loja.conta("administrador"));
     const compra = await loja.compra();
     const pedido = await registrar(compra);
-    const { Pedido, Pagamento } = loja.modelos;
+    const { Pedido, Pagamento, ItemPedido, ReservaEstoque } = loja.modelos;
     await Pagamento.update(
       { situacao: "aprovado" },
       { where: { pedidoId: pedido.id } },
     );
     await Pedido.update({ situacao: "pago" }, { where: { id: pedido.id } });
+    const item = await ItemPedido.findOne({ where: { pedidoId: pedido.id } });
+    await ReservaEstoque.update(
+      { situacao: "confirmada", finalizadaEm: new Date() },
+      { where: { itemPedidoId: item.id } },
+    );
     const editar = (situacao, rastreamento) =>
       admin.enviar("patch", "/administracao/pedidos/" + pedido.id, {
         situacao,
