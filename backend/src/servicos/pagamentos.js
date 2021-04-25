@@ -468,8 +468,10 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     const { pedido, envio } = estado;
     if (["enviado", "entregue"].includes(pedido.situacao)) return;
     const opcoes = { transaction };
-    if (envio?.situacao === "pendente")
+    if (envio?.situacao === "pendente") {
       await envio.update({ situacao: "cancelado" }, opcoes);
+      await pedidos.registrarBloqueio(envio, transaction);
+    }
     await pedido.update({ situacao: "excecao-financeira" }, opcoes);
   }
 

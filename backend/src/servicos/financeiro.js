@@ -143,4 +143,4 @@ async function historicoFinanceiro(banco, pagamento, transaction) {
   };
 }
 
-module.exports = { listarFinanceiro, historicoFinanceiro, ultimosEventos };
+module.exports = { listarFinanceiro, historicoFinanceiro, ultimosEventos, estornoAberto };
