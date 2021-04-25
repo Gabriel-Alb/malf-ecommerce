@@ -1,6 +1,7 @@
 const { objeto, invalidar, paginacao } = require("./produtos");
 
 const { validarRastreamento } = require("./fretes");
+const { SITUACOES: SITUACOES_EXPEDICAO } = require("../servicos/expedicao");
 
 const SITUACOES = [
   "aguardando-pagamento",
@@ -26,11 +27,20 @@ const PAGAMENTOS = [
 ];
 
 function validarAtualizacao(corpo) {
-  const { situacao, rastreamento } = objeto(corpo, "pedido");
+  const { situacao, rastreamento, postadoEm } = objeto(corpo, "pedido");
   if (!SITUACOES.includes(situacao))
     invalidar("situacao", "Selecione uma situação válida.");
+  let data;
+  if (postadoEm !== undefined) {
+    data = new Date(typeof postadoEm === "string" ? postadoEm : NaN);
+    if (situacao !== "enviado" || !Number.isFinite(data.getTime()) ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(postadoEm) ||
+        data.toISOString().slice(0, 19) !== postadoEm.slice(0, 19))
+      invalidar("postadoEm", "Informe uma data de postagem válida.");
+  }
   return {
     situacao,
+    postadoEm: data,
     rastreamento:
       rastreamento === undefined || rastreamento === ""
         ? rastreamento
@@ -86,4 +96,17 @@ function validarFiltros(consulta, administrativo) {
   };
 }
 
-module.exports = { validarAtualizacao, validarFiltros };
+function validarFiltrosExpedicao(consulta) {
+  const { busca = "", situacao = "", modalidade = "", ocorrencias = "" } = consulta;
+  if (typeof busca !== "string" || busca.length > 160)
+    invalidar("busca", "Informe até 160 caracteres.");
+  if (situacao !== "" && !SITUACOES_EXPEDICAO.includes(situacao))
+    invalidar("situacao", "Selecione uma situação logística válida.");
+  if (!["", "pac", "sedex"].includes(modalidade))
+    invalidar("modalidade", "Selecione uma modalidade de frete válida.");
+  if (!["", "sim"].includes(ocorrencias))
+    invalidar("ocorrencias", "Selecione um filtro de ocorrências válido.");
+  return { ...paginacao(consulta, 20), busca: busca.trim(), situacao, modalidade, ocorrencias };
+}
+
+module.exports = { validarAtualizacao, validarFiltros, validarFiltrosExpedicao };

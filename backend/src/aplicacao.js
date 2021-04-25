@@ -254,6 +254,7 @@ function criarAplicacao({
       pedidos,
       contexto,
       pagamentos.podeSolicitarEstorno,
+      correios,
     );
     const checkout = criarControladorCheckout(
       criarServicoCheckout(banco, carrinhos, cupons, fretes, pedidos),

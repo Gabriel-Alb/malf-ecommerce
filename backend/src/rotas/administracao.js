@@ -33,6 +33,8 @@ function criarRotasAdministracao(
   rotas.get("/pedidos", executar(pedidos.listar(true)));
   rotas.get("/pedidos/:id", executar(pedidos.consultar(true)));
   rotas.patch("/pedidos/:id", limitar("pedidos"), executar(pedidos.atualizar));
+  rotas.get("/expedicao", executar(pedidos.listarExpedicao));
+  rotas.post("/pedidos/:id/rastreamento", limitar("rastreamento"), executar(pedidos.sincronizarRastreamento));
   rotas.use("/cupons", criarRotasCupons(cupons));
   return rotas;
 }
