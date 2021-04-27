@@ -57,6 +57,11 @@ export function criarModuloAdministracao(servicos) {
           throw new Error('Acesso restrito à administração.')
         return servicos.administracao.reconciliarPagamento(id)
       },
+      sincronizarRastreamento({ rootGetters }, id) {
+        if (!rootGetters['autenticacao/administrador'])
+          throw new Error('Acesso restrito à administração.')
+        return servicos.administracao.sincronizarRastreamento(id)
+      },
       salvarCupom({ rootGetters }, dados) {
         if (!rootGetters["autenticacao/administrador"])
           throw new Error("Acesso restrito à administração.");
