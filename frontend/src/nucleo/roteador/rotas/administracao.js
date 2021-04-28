@@ -89,6 +89,22 @@ export default {
       },
     },
     {
+      path: 'expedicao',
+      name: 'expedicao-administrativa',
+      component: () => import('@/modulos/pedidos/telas/TelaExpedicaoAdministrativa.vue'),
+      meta: { titulo: 'Expedição — MALF' },
+    },
+    {
+      path: 'expedicao/:id',
+      name: 'detalhes-expedicao',
+      component: () => import('@/modulos/pedidos/telas/TelaDetalhesPedidoAdministrativo.vue'),
+      meta: {
+        titulo: 'Expedição do pedido — MALF',
+        colecao: 'pedidos',
+        navegacao: 'expedicao-administrativa',
+      },
+    },
+    {
       path: 'financeiro',
       name: 'financeiro-administrativo',
       component: () =>
