@@ -10,6 +10,14 @@ function criarRotasAutenticacao({
   limitar,
 }) {
   const rotas = Router();
+  if (servico) {
+    const limitarNovoDesafio = limitar("csrf");
+    rotas.get("/csrf", (requisicao, resposta, seguir) =>
+      requisicao.session.csrf
+        ? seguir()
+        : limitarNovoDesafio(requisicao, resposta, seguir),
+    );
+  }
   rotas.get("/csrf", autenticacao.obterCsrf);
   rotas.get("/sessao", consultarUsuario, autenticacao.obterSessao);
   const indisponivel = autenticacao.socialIndisponivel(urlFrontend);
