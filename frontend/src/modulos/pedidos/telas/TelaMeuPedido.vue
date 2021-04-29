@@ -44,6 +44,18 @@
         </section>
         <section>
           <h2 class="mb-3 text-lg font-medium">Entrega</h2>
+          <div v-if="pedido.expedicao" class="mb-3 text-sm">
+            <IndicadorSituacao :situacao="pedido.expedicao.situacao" expedicao />
+            <p v-if="pedido.expedicao.postadoEm" class="mt-2 texto-suave">
+              Postado em {{ formatarDataAdministrativa(pedido.expedicao.postadoEm, true) }}
+            </p>
+            <p v-if="pedido.expedicao.entregueEm" class="mt-2 texto-suave">
+              Entregue em {{ formatarDataAdministrativa(pedido.expedicao.entregueEm, true) }}
+            </p>
+            <p v-if="ultimaAtualizacao && !rastreamento" class="mt-2">
+              {{ ultimaAtualizacao.descricao }} · {{ formatarDataAdministrativa(ultimaAtualizacao.ocorridoEm, true) }}
+            </p>
+          </div>
           <address class="text-sm not-italic">
             <span v-if="pedido.endereco.destinatario">{{ pedido.endereco.destinatario }}<br /></span>
             {{ pedido.endereco.rua }}, {{ pedido.endereco.numero }}<span v-if="pedido.endereco.complemento"> · {{
@@ -62,7 +74,7 @@
             <p v-if="erroRastreamento" role="alert" class="text-sm">{{ erroRastreamento }}</p>
             <ul v-if="rastreamento" class="mt-2 text-sm">
               <li v-for="(evento, i) in rastreamento.eventos" :key="i">
-                {{ evento.ocorridoEm ? formatarDataAdministrativa(evento.ocorridoEm, true) + ' · ' : '' }}{{
+                {{ evento.ocorridoEm ? formatarDataRastreamento(evento.ocorridoEm) + ' · ' : '' }}{{
                   evento.descricao }}
                 <span v-if="evento.localizacao" class="block texto-suave">{{ evento.localizacao }}</span>
               </li>
@@ -104,10 +116,18 @@ export default {
       rastreamento: null, rastreando: false, erroRastreamento: '', versaoPagamento: 0
     }
   },
-  computed: { simulacao() { return this.$store.state.simulacao } },
+  computed: {
+    simulacao() { return this.$store.state.simulacao },
+    ultimaAtualizacao() { return this.pedido && this.pedido.expedicao && this.pedido.expedicao.ultimaAtualizacao },
+  },
   watch: { '$route.params.id': { immediate: true, handler: 'carregar' } },
   methods: {
     formatarPreco, formatarDataAdministrativa, prazoEntrega,
+    formatarDataRastreamento(valor) {
+      const semFuso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(valor)
+      const data = semFuso ? valor + '-03:00' : valor
+      return formatarDataAdministrativa(data, true)
+    },
     async carregar() {
       const { id } = this.$route.params
       this.carregando = true

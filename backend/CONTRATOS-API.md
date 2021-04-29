@@ -164,6 +164,8 @@ Listagens administrativas usam `pagina` e `porPagina`. A busca por substring ign
 | GET `/administracao/categorias/{id}` | `Categoria` administrativa, inclusive inativa |
 | GET `/administracao/pedidos` | `busca` (número, nome ou e-mail), `situacao`, `pagamento`, `divergencia=sim`, `inicio` e `fim` (`AAAA-MM-DD`, inclusivos no horário de Brasília) → página de 20 por padrão |
 | GET `/administracao/pedidos/{id}` | `Pedido` com expedição e `financeiro`, que inclui forma, valor, identificador, data, detalhe do fornecedor, divergência, permissão de estorno e até 50 eventos recentes |
+| GET `/administracao/expedicao` | `busca` (número, cliente ou rastreio), `situacao`, `modalidade`, `ocorrencias=sim`, `pagina` e `porPagina` → `{ itens, total, pagina, porPagina, resumo }`. O resumo conta a fila inteira por situação logística |
+| POST `/administracao/pedidos/{id}/rastreamento` | Administrador com CSRF consulta os Correios, sincroniza o histórico e recebe o detalhe atualizado. Falhas de consulta preservam a última situação gravada |
 | POST `/administracao/pedidos/{id}/pagamento/solicitacao-estorno` | Administrador autorizado com CSRF envia `{ pagamentoExterno, confirmar: true }`. `202` devolve `{ solicitadoEm, pagamentoExterno }`, inclusive em reenvio. A solicitação fica em auditoria e a efetivação depende de confirmação externa |
 | GET `/administracao/notificacoes` | `somenteNaoLidas=true` → página de notificações |
 | POST `/administracao/produtos` | Produto sem ID → produto criado |
@@ -174,9 +176,13 @@ Listagens administrativas usam `pagina` e `porPagina`. A busca por substring ign
 | POST `/administracao/categorias` | `{ id, rotulo, ativo? }` → categoria criada |
 | PUT `/administracao/categorias/{id}` | `{ id, rotulo, ativo? }` → categoria atualizada |
 | DELETE `/administracao/categorias/{id}` | `204` ou `409` enquanto houver produtos vinculados |
-| PATCH `/administracao/pedidos/{id}` | `{ situacao, rastreamento }` → pedido atualizado |
+| PATCH `/administracao/pedidos/{id}` | `{ situacao, rastreamento?, postadoEm? }` → pedido atualizado. `postadoEm` aceita ISO 8601 em UTC na etapa `enviado`. O padrão é a hora do registro |
 | PATCH `/administracao/notificacoes/{id}` | `{ lida: true }` → `204` |
 | PATCH `/administracao/notificacoes` | `{ lida: true }` → `204` |
+
+A expedição reaproveita as etapas do pedido `pago`, `preparando`, `aguardando-envio` e `enviado`. A etapa `aguardando-envio` indica embalagem concluída. Para avançar até a postagem, o pedido precisa ter pagamento confirmado, nenhuma divergência ou solicitação de estorno em aberto, estoque confirmado e endereço e modalidade compatíveis com o pedido.
+
+O detalhe do pedido traz `expedicao` com situação, modalidade, rastreamento e datas da entrega. O detalhe administrativo inclui o responsável pela postagem, a justificativa de bloqueio quando aplicável e o histórico. O titular recebe o último evento registrado dos Correios e pode consultar o rastreio ao vivo pela rota existente. O painel grava a sincronização solicitada pelo administrador e registra atrasos, tentativas e devoluções. O registro de postagem usa o código de um objeto já postado e aciona a fila transacional existente.
 
 O produto administrativo e as variações aceitam `logistica` com `{ pesoGr, comprimentoCm, larguraCm, alturaCm }`. Use gramas inteiras e centímetros com até uma casa decimal. `null` limpa o conjunto. A omissão preserva o conjunto anterior. As variações sem medidas próprias herdam as do produto.
 
