@@ -146,6 +146,18 @@ test("não inclui detalhes internos em falhas de acesso à sessão", async () =>
   expect(resposta.text).not.toContain("detalhePrivado");
 });
 
+test("interrompe rotas de sessão quando o armazenamento está desconectado", async () => {
+  const armazenamento = new MemoryStore();
+  const aplicacao = requisitar(montar({}, armazenamento));
+  armazenamento.emit("disconnect");
+  const resposta = await aplicacao.get(BASE + "/csrf").expect(503);
+  expect(resposta.body.erro.codigo).toBe("sessao-indisponivel");
+  expect(resposta.headers["set-cookie"]).toBeUndefined();
+  await aplicacao.get("/api/saude").expect(200);
+  armazenamento.emit("connect");
+  await aplicacao.get(BASE + "/csrf").expect(200);
+});
+
 test("responde com erro seguro se a sessão do desafio não puder ser persistida", async () => {
   const armazenamento = new MemoryStore();
   jest
