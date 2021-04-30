@@ -328,11 +328,11 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     const { pix, parcelas: maximoParcelas } = pagamento.contextoProvedor || contexto;
     const motivo = rotulo(remota.status_detail);
     const { valor, reembolsado, situacao } = estadoFinanceiro(remota, motivo);
+    const tipo = remota.payment_type_id;
     const forma =
-      remota.payment_method_id === "pix" &&
-      remota.payment_type_id === "bank_transfer"
+      tipo === "bank_transfer" && remota.payment_method_id === "pix"
         ? "pix"
-        : { credit_card: "credito", ticket: "boleto" }[remota.payment_type_id];
+        : typeof tipo === "string" && { credit_card: "credito", ticket: "boleto" }[tipo];
     const parcelas = forma === "credito" ? remota.installments : 1;
     const atualizado = data(remota.date_last_updated);
     const aprovado = data(remota.date_approved);

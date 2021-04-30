@@ -37,7 +37,8 @@ function estadoFinanceiro(remota, motivo) {
     remota.transaction_amount_refunded ??
       (remota.status === "refunded" ? remota.transaction_amount : 0),
   );
-  let situacao = Object.prototype.hasOwnProperty.call(ESTADOS, remota.status)
+  let situacao = typeof remota.status === "string" &&
+    Object.prototype.hasOwnProperty.call(ESTADOS, remota.status)
     ? ESTADOS[remota.status]
     : null;
   if (remota.status === "cancelled" && motivo === "expired")
