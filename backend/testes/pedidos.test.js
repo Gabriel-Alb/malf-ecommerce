@@ -274,7 +274,7 @@ executarIntegracao("Pedidos e reservas com PostgreSQL", () => {
     });
   });
 
-  test("expede e rastreia um pedido previamente aprovado na fixture isolada", async () => {
+  test("expede um pedido aprovado e descarta o rastreamento anterior à postagem", async () => {
     const admin = await loja.navegador();
     await admin.entrar(await loja.conta("administrador"));
     const compra = await loja.compra();
@@ -315,9 +315,9 @@ executarIntegracao("Pedidos e reservas com PostgreSQL", () => {
     const rastreio = await compra.navegador
       .get("/pedidos/" + pedido.id + "/rastreamento")
       .expect(200);
-    expect(rastreio.body).toMatchObject({
+    expect(rastreio.body).toEqual({
       codigo: codigoRastreamento,
-      eventos: [{ descricao: "Objeto entregue" }],
+      eventos: [],
     });
     expect((await editar("entregue").expect(200)).body.situacaoEnvio).toBe(
       "entregue",

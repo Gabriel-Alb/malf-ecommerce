@@ -234,6 +234,12 @@ executarIntegracao("CWS controlado com PostgreSQL", () => {
     );
     responder = (chamada, resposta) => json(resposta, fornecedor(chamada));
     const rota = "/pedidos/" + pedido.id + "/rastreamento";
+    await compra.navegador.get(rota).expect(200, { codigo: codigoRastreamento, eventos: [] });
+    responder = (chamada, resposta) => {
+      const dados = fornecedor(chamada);
+      dados.objetos[0].eventos = [{ ...evento, dtHrCriado: new Date().toISOString() }, evento];
+      json(resposta, dados);
+    };
     const { body } = await compra.navegador.get(rota).expect(200);
     expect(body).toMatchObject({
       codigo: codigoRastreamento,
@@ -244,7 +250,8 @@ executarIntegracao("CWS controlado com PostgreSQL", () => {
       url: RASTRO,
       autorizacao: "Bearer token-fixture",
     });
-    expect(chamadas).toHaveLength(4);
+    expect(body.eventos).toHaveLength(1);
+    expect(chamadas).toHaveLength(5);
   });
 
   test("bloqueia CEP inválido e dimensões fora dos limites antes da consulta externa", async () => {
