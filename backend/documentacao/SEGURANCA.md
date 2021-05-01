@@ -1,5 +1,21 @@
 # Segurança da API MALF
 
+## Revisão de 3 de dezembro de 2026
+
+- A emissão de novos desafios CSRF usa o contador compartilhado no PostgreSQL, com até 240 tentativas por IP em 15 minutos. Sessões com desafio ativo reutilizam seu token. A API responde `503` nas rotas que dependem da sessão se o armazenamento estiver desconectado.
+- O Mercado Pago precisa retornar estados e modalidades com os tipos esperados. A expedição e a consulta do titular descartam eventos dos Correios anteriores à postagem, quando registrada. A correção atua na consulta ao provedor e no processamento de novos eventos. Estados e movimentações já gravados exigem revisão operacional caso haja divergência.
+
+O endpoint oficial de avisos do npm consultou os dois lockfiles usando apenas nomes e versões de pacotes públicos. A coluna de execução indica avisos que alcançam pelo menos uma versão na árvore de produção. [Registro oficial npm](https://registry.npmjs.org/-/npm/v1/security/advisories/bulk)
+
+| Projeto | Críticos | Altos | Moderados | Baixos | Total | Em execução |
+|---|---:|---:|---:|---:|---:|---:|
+| Back-end | 14 | 81 | 34 | 11 | 140 | 93 |
+| Front-end | 21 | 103 | 74 | 27 | 225 | 1 |
+
+- **HTTP e SQL.** Express 4.17.1, `body-parser` 1.19.0 e Sequelize 6.5.0 continuam expostos como dependências de execução. A API usa parsing de query simples, aceita apenas JSON nos parsers de corpo e vincula valores nas consultas SQL revisadas. Destinos de redirecionamento derivam de configuração validada. [Express](https://github.com/expressjs/express/security/advisories) · [body-parser](https://github.com/expressjs/body-parser/security/advisories/GHSA-qwcr-r2fm-qrc7) · [Sequelize](https://github.com/sequelize/sequelize/security/advisories)
+- **Imagens e frontend.** Sharp 0.27.0 processa imagens fornecidas por administradores e continua sujeito a falhas nas bibliotecas nativas. O aviso de execução de Vue 2.6.12 afeta a compilação de templates. A aplicação usa templates estáticos pré-compilados. As ferramentas de compilação e testes também têm avisos próprios e devem operar em ambiente isolado. [Sharp](https://github.com/advisories/GHSA-54xq-cgqr-rpm3) · [Vue](https://github.com/advisories/GHSA-5j4c-8p2g-v4jx)
+- **Operação histórica.** Os avisos foram mantidos para preservar as versões de 2021. Antes de expor a loja publicamente, reavalie os avisos em versões suportadas, os limites na camada de entrada e a homologação dos provedores. O IPN histórico é restrito ao ambiente de testes ou sandbox e depende da conferência posterior com o Mercado Pago. [Suporte do Node.js](https://nodejs.org/en/about/eol) · [Suporte do PostgreSQL](https://www.postgresql.org/support/versioning/) · [Integrações](INTEGRACOES.md)
+
 ## Controles ativos
 
 - O cadastro normaliza o e-mail, valida o comprimento da senha em bytes e salva hash bcrypt com custo 12. A constraint de unicidade do PostgreSQL decide cadastros concorrentes. O cadastro atribui exclusivamente o perfil `cliente`. Cadastro duplicado e solicitação de recuperação têm respostas públicas uniformes. Login usa uma mensagem comum para credenciais incorretas, conta inexistente e conta inativa.
