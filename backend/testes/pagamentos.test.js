@@ -1,6 +1,7 @@
 const { executarIntegracao } = require("./apoio/carrinho");
 const { prepararPagamentos, avisoIpn } = require("./apoio/mercado-pago");
 const { lerAmbiente } = require("../src/configuracoes/ambiente");
+const { estadoFinanceiro } = require("../src/servicos/estado-pagamento");
 const { criarServicoPreferencias } = require("../src/servicos/preferencias-pagamento");
 const {
   itensPreferencia,
@@ -44,6 +45,12 @@ test("distribui descontos fracionários exatamente, preserva frete e rejeita des
   expect(
     enderecoCheckout("https://sandbox.mercadopago.com.br:8443/checkout/start"),
   ).toBeNull();
+});
+
+test("rejeita um estado do provedor que depende de coerção para parecer aprovado", () => {
+  const dados = { transaction_amount: 10, status: ["approved"] };
+  expect(estadoFinanceiro(dados).situacao).toBeNull();
+  expect(estadoFinanceiro({ ...dados, status: "approved" }).situacao).toBe("aprovado");
 });
 
 test("só habilita transporte controlado com ambiente explícito de teste", () => {
