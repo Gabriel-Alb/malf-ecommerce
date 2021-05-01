@@ -1,4 +1,5 @@
 const ErroAplicacao = require("../utilitarios/erros");
+const { eventosDesdePostagem } = require("../servicos/eventos-correios");
 const {
   validarCotacao,
   validarSelecao,
@@ -34,10 +35,14 @@ module.exports = (fretes, correios, { Pedido, Envio }, contexto) => ({
     const envio = await Envio.findOne({
       where: { pedidoId: pedido.id, transportadora: "correios" },
     });
-    resposta.json(
-      envio?.codigoRastreamento
-        ? await correios.rastrear(envio.codigoRastreamento)
-        : { codigo: "", eventos: [] },
-    );
+    if (!envio?.codigoRastreamento)
+      return resposta.json({ codigo: "", eventos: [] });
+    const { codigo, eventos } = await correios.rastrear(envio.codigoRastreamento);
+    const eventosDoEnvio = eventosDesdePostagem(eventos, envio.postadoEm);
+    return resposta.json({
+      codigo,
+      situacao: eventosDoEnvio[0]?.descricao,
+      eventos: eventosDoEnvio,
+    });
   },
 });

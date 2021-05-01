@@ -2,6 +2,12 @@ function instanteCorreios(valor) {
   return new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(valor) ? valor : valor + "-03:00");
 }
 
+function eventosDesdePostagem(eventos, postadoEm) {
+  if (!postadoEm) return eventos;
+  const inicio = Math.floor(postadoEm / 1000) * 1000;
+  return eventos.filter(({ ocorridoEm }) => instanteCorreios(ocorridoEm) >= inicio);
+}
+
 function classificarEvento(descricao) {
   const texto = descricao.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
   if (/^(?:objeto )?(?:entregue|devolvido) ao remetente\b/.test(texto)) return "devolvido";
@@ -31,4 +37,4 @@ function normalizarEventos(eventos) {
   }).sort((a, b) => a.ocorridoEm - b.ocorridoEm || a.chave.localeCompare(b.chave));
 }
 
-module.exports = { classificarEvento, instanteCorreios, normalizarEventos };
+module.exports = { classificarEvento, instanteCorreios, normalizarEventos, eventosDesdePostagem };

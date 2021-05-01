@@ -1,7 +1,7 @@
 const { QueryTypes } = require("sequelize");
 const ErroAplicacao = require("../utilitarios/erros");
 const { estornoAberto } = require("./financeiro");
-const { normalizarEventos } = require("./eventos-correios");
+const { normalizarEventos, eventosDesdePostagem } = require("./eventos-correios");
 
 const ETAPAS = {
   pago: "aguardando-preparacao",
@@ -155,7 +155,9 @@ function criarExpedicao(banco) {
     if (rastro.codigo !== envio?.codigoRastreamento || envio.transportadora !== "correios" ||
         ![...EM_CURSO, "entregue", "devolvido"].includes(envio.situacao))
       throw new ErroAplicacao(409, "rastreamento-alterado", "O envio foi alterado. Consulte o pedido novamente.");
-    const eventos = normalizarEventos(rastro.eventos);
+    const eventos = normalizarEventos(
+      eventosDesdePostagem(rastro.eventos, envio.postadoEm ?? pedido.criadoEm),
+    );
     const opcoes = { transaction };
     await MovimentacaoEnvio.bulkCreate(eventos.map(evento => ({ ...evento, envioId: envio.id })), {
       ...opcoes, ignoreDuplicates: true,
@@ -168,10 +170,9 @@ function criarExpedicao(banco) {
     const dados = { rastreamentoAtualizadoEm: new Date() };
     let destino = envio.situacao;
     let ultimoEstado = envio.ultimoEstadoCorreiosEm;
-    const criadoEm = Math.floor(pedido.criadoEm / 1000) * 1000;
     for (const evento of estados) {
       if (!EM_CURSO.includes(destino)) break;
-      if (evento.ocorridoEm < criadoEm || (ultimoEstado && evento.ocorridoEm < ultimoEstado)) continue;
+      if (ultimoEstado && evento.ocorridoEm < ultimoEstado) continue;
       ultimoEstado = evento.ocorridoEm;
       destino = evento.tipo;
     }
