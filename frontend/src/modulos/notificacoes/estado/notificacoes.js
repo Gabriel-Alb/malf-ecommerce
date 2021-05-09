@@ -10,19 +10,19 @@ export function criarModuloNotificacoes(servico) {
     },
     actions: {
       async marcarComoLida({ commit, dispatch, rootState }, id) {
-        const resposta = await servico.marcarComoLida(id);
+        const resposta = await servico.marcarComoLida(id)
         if (resposta)
-          commit("definirDadosLoja", resposta.dadosLoja, { root: true });
+          commit('definirDadosLoja', resposta.dadosLoja, { root: true })
         if (!rootState.simulacao)
-          await dispatch("administracao/carregar", true, { root: true });
+          await dispatch('administracao/carregar', true, { root: true })
       },
       async marcarTodasComoLidas({ commit, dispatch, rootState }) {
-        const resposta = await servico.marcarTodasComoLidas();
+        const resposta = await servico.marcarTodasComoLidas()
         if (resposta)
-          commit("definirDadosLoja", resposta.dadosLoja, { root: true });
+          commit('definirDadosLoja', resposta.dadosLoja, { root: true })
         if (!rootState.simulacao)
-          await dispatch("administracao/carregar", true, { root: true });
+          await dispatch('administracao/carregar', true, { root: true })
       },
     },
-  };
+  }
 }
