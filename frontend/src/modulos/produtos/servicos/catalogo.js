@@ -1,5 +1,5 @@
-import { somarEstoque } from "../utilitarios/produtos";
-import { enderecoImagemSeguro } from "@/compartilhado/utilitarios/endereco-seguro";
+import { somarEstoque } from '../utilitarios/produtos'
+import { enderecoImagemSeguro } from '@/compartilhado/utilitarios/endereco-seguro'
 
 export function prepararProduto(produto) {
   return {
@@ -9,18 +9,18 @@ export function prepararProduto(produto) {
     caracteristicas: produto.caracteristicas || [],
     estoque: produto.estoque || {},
     variacoes: produto.variacoes || [],
-  };
+  }
 }
 
 export function criarServicoCatalogo(http, fonteDados) {
   return {
     async listar(filtros = {}, sinal) {
       if (http) {
-        const pagina = await http.solicitar("/produtos", {
+        const pagina = await http.solicitar('/produtos', {
           parametros: filtros,
           sinal,
-        });
-        return { ...pagina, itens: pagina.itens.map(prepararProduto) };
+        })
+        return { ...pagina, itens: pagina.itens.map(prepararProduto) }
       }
       const {
         pagina = 1,
@@ -32,14 +32,14 @@ export function criarServicoCatalogo(http, fonteDados) {
         disponivel,
         ordem,
         destaque,
-      } = filtros;
+      } = filtros
       const normalizar = (valor) =>
-        String(valor || "")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toLowerCase();
-      const termo = normalizar(busca).trim();
-      const { produtos, categorias } = await fonteDados.carregar();
+        String(valor || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+      const termo = normalizar(busca).trim()
+      const { produtos, categorias } = await fonteDados.carregar()
       const itens = produtos.filter((produto) => {
         if (
           !produto.ativo ||
@@ -51,11 +51,11 @@ export function criarServicoCatalogo(http, fonteDados) {
           (categoria && produto.categoria !== categoria) ||
           (termo && !normalizar(produto.nome).includes(termo))
         )
-          return false;
+          return false
         if (!cor && !tamanho)
           return (
             disponivel === undefined || somarEstoque(produto) > 0 === disponivel
-          );
+          )
         const grade =
           produto.variacoes && produto.variacoes.length
             ? produto.variacoes
@@ -63,21 +63,21 @@ export function criarServicoCatalogo(http, fonteDados) {
                 cor: produto.cor,
                 tamanho,
                 estoque,
-              }));
+              }))
         const linhas = grade.filter(
           (item) =>
             item.ativo !== false &&
             (!tamanho || item.tamanho === tamanho) &&
             (!cor || normalizar(item.cor) === normalizar(cor)),
-        );
+        )
         return (
           linhas.length > 0 &&
           (disponivel === undefined ||
             linhas.some((item) => item.estoque > 0) === disponivel)
-        );
-      });
-      if (ordem === "crescente") itens.sort((a, b) => a.preco - b.preco);
-      if (ordem === "decrescente") itens.sort((a, b) => b.preco - a.preco);
+        )
+      })
+      if (ordem === 'crescente') itens.sort((a, b) => a.preco - b.preco)
+      if (ordem === 'decrescente') itens.sort((a, b) => b.preco - a.preco)
       return {
         itens: itens
           .slice((pagina - 1) * porPagina, pagina * porPagina)
@@ -85,16 +85,16 @@ export function criarServicoCatalogo(http, fonteDados) {
         pagina,
         porPagina,
         total: itens.length,
-      };
+      }
     },
     async consultar(id, sinal) {
       if (http)
         return prepararProduto(
-          await http.solicitar("/produtos/" + encodeURIComponent(id), {
+          await http.solicitar('/produtos/' + encodeURIComponent(id), {
             sinal,
           }),
-        );
-      const { produtos, categorias } = await fonteDados.carregar();
+        )
+      const { produtos, categorias } = await fonteDados.carregar()
       const produto = produtos.find(
         (item) =>
           item.ativo &&
@@ -104,8 +104,8 @@ export function criarServicoCatalogo(http, fonteDados) {
             (categoria) =>
               categoria.id === item.categoria && categoria.ativo === false,
           ),
-      );
-      return produto ? prepararProduto(produto) : null;
+      )
+      return produto ? prepararProduto(produto) : null
     },
-  };
+  }
 }

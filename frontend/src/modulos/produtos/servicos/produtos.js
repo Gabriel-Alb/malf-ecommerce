@@ -1,19 +1,19 @@
-import { buscarProduto, TAMANHOS_PRODUTO } from "../utilitarios/produtos";
-import { validarProduto } from "../utilitarios/validacao-produto";
-import { notificacaoEstoque } from "../utilitarios/estoque";
+import { buscarProduto, TAMANHOS_PRODUTO } from '../utilitarios/produtos'
+import { validarProduto } from '../utilitarios/validacao-produto'
+import { notificacaoEstoque } from '../utilitarios/estoque'
 
 export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
   return {
     async salvar({ produto, estoqueOriginal, variacoesOriginais }) {
-      autenticacao.exigirAdministrador();
+      autenticacao.exigirAdministrador()
       const categoriasDisponiveis = categorias
         ? await categorias.listar()
-        : undefined;
+        : undefined
       return fonteDados.executarTransacao((dadosLoja) => {
-        autenticacao.exigirAdministrador();
-        const existente = buscarProduto(dadosLoja.produtos, produto.id);
+        autenticacao.exigirAdministrador()
+        const existente = buscarProduto(dadosLoja.produtos, produto.id)
         if (produto.id != null && !existente)
-          throw new Error("Produto não encontrado.");
+          throw new Error('Produto não encontrado.')
         if (
           existente &&
           estoqueOriginal &&
@@ -23,8 +23,8 @@ export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
           )
         ) {
           throw new Error(
-            "O estoque mudou durante a edição. Abra o produto novamente para conferir as quantidades.",
-          );
+            'O estoque mudou durante a edição. Abra o produto novamente para conferir as quantidades.',
+          )
         }
 
         if (
@@ -34,24 +34,24 @@ export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
             JSON.stringify(existente.variacoes || [])
         ) {
           throw new Error(
-            "As variações mudaram durante a edição. Abra o produto novamente.",
-          );
+            'As variações mudaram durante a edição. Abra o produto novamente.',
+          )
         }
-        const campos = validarProduto(produto, categoriasDisponiveis);
+        const campos = validarProduto(produto, categoriasDisponiveis)
         const sku =
-          typeof produto.sku === "string"
+          typeof produto.sku === 'string'
             ? produto.sku.trim().toUpperCase()
-            : "";
+            : ''
         if (
           sku &&
           dadosLoja.produtos.some(
             (item) => item !== existente && item.sku.toUpperCase() === sku,
           )
         ) {
-          campos.sku = "Já existe um produto com este SKU.";
+          campos.sku = 'Já existe um produto com este SKU.'
         }
-        const erro = Object.values(campos)[0];
-        if (erro) throw Object.assign(new Error(erro), { campos });
+        const erro = Object.values(campos)[0]
+        if (erro) throw Object.assign(new Error(erro), { campos })
 
         const id = existente
           ? existente.id
@@ -59,7 +59,7 @@ export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
               0,
               ...dadosLoja.produtos.map((item) => item.id),
               ...dadosLoja.produtosRetirados.map((item) => item.id),
-            ) + 1;
+            ) + 1
         const salvo = {
           ...produto,
           id,
@@ -67,15 +67,15 @@ export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
           estoque: { ...produto.estoque },
           caracteristicas: [...produto.caracteristicas],
           imagens: [...produto.imagens],
-        };
+        }
         const produtos = existente
           ? dadosLoja.produtos.map((item) => (item.id === id ? salvo : item))
-          : [...dadosLoja.produtos, salvo];
+          : [...dadosLoja.produtos, salvo]
         const aviso = notificacaoEstoque(
           salvo,
           existente && existente.estoque,
           existente ? existente.variacoes : undefined,
-        );
+        )
 
         return {
           resultado: salvo,
@@ -85,14 +85,14 @@ export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
               ? [aviso, ...dadosLoja.notificacoes]
               : dadosLoja.notificacoes,
           },
-        };
-      });
+        }
+      })
     },
     remover(id) {
       return fonteDados.executarTransacao((dadosLoja) => {
-        autenticacao.exigirAdministrador();
-        const produto = buscarProduto(dadosLoja.produtos, id);
-        if (!produto) throw new Error("Produto não encontrado.");
+        autenticacao.exigirAdministrador()
+        const produto = buscarProduto(dadosLoja.produtos, id)
+        if (!produto) throw new Error('Produto não encontrado.')
         return {
           alteracoes: {
             produtos: dadosLoja.produtos.filter(
@@ -110,8 +110,8 @@ export function criarServicoProdutos(fonteDados, autenticacao, categorias) {
               (item) => String(item.produtoId) !== String(produto.id),
             ),
           },
-        };
-      });
+        }
+      })
     },
-  };
+  }
 }
