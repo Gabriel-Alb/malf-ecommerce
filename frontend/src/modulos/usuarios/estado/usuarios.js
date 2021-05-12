@@ -1,32 +1,32 @@
 export function criarModuloUsuarios(usuarios, enderecos) {
-  let consulta;
+  let consulta
   function listar({ commit, rootState }) {
-    const sessao = rootState.autenticacao.sessao;
-    if (consulta && consulta.sessao === sessao) return consulta.promessa;
-    const atual = { sessao };
+    const sessao = rootState.autenticacao.sessao
+    if (consulta && consulta.sessao === sessao) return consulta.promessa
+    const atual = { sessao }
     atual.promessa = enderecos
       .listar()
       .then((lista) => {
         if (consulta === atual && rootState.autenticacao.sessao === sessao)
-          commit("definirEnderecos", lista);
-        return lista;
+          commit('definirEnderecos', lista)
+        return lista
       })
       .finally(() => {
-        if (consulta === atual) consulta = null;
-      });
-    consulta = atual;
-    return atual.promessa;
+        if (consulta === atual) consulta = null
+      })
+    consulta = atual
+    return atual.promessa
   }
 
   async function alterar(contexto, operacao) {
-    const sessao = contexto.rootState.autenticacao.sessao;
-    const endereco = await operacao();
+    const sessao = contexto.rootState.autenticacao.sessao
+    const endereco = await operacao()
     if (contexto.rootState.autenticacao.sessao === sessao) {
-      consulta = null;
-      contexto.commit("fretes/definirCotacao", null, { root: true });
-      await listar(contexto);
+      consulta = null
+      contexto.commit('fretes/definirCotacao', null, { root: true })
+      await listar(contexto)
     }
-    return endereco;
+    return endereco
   }
 
   return {
@@ -34,44 +34,44 @@ export function criarModuloUsuarios(usuarios, enderecos) {
     state: () => ({ perfil: null, enderecos: [] }),
     mutations: {
       definirPerfil(estado, perfil) {
-        estado.perfil = perfil;
+        estado.perfil = perfil
       },
       definirEnderecos(estado, enderecos) {
-        estado.enderecos = enderecos;
+        estado.enderecos = enderecos
       },
       limpar(estado) {
-        estado.perfil = null;
-        estado.enderecos = [];
+        estado.perfil = null
+        estado.enderecos = []
       },
     },
     actions: {
       async consultar({ commit, rootState }) {
-        const sessao = rootState.autenticacao.sessao;
-        const perfil = await usuarios.consultar();
+        const sessao = rootState.autenticacao.sessao
+        const perfil = await usuarios.consultar()
         if (rootState.autenticacao.sessao === sessao)
-          commit("definirPerfil", perfil);
-        return perfil;
+          commit('definirPerfil', perfil)
+        return perfil
       },
       async atualizar({ commit, rootState }, dados) {
-        const sessao = rootState.autenticacao.sessao;
-        const perfil = await usuarios.atualizar(dados);
+        const sessao = rootState.autenticacao.sessao
+        const perfil = await usuarios.atualizar(dados)
         if (rootState.autenticacao.sessao === sessao) {
-          commit("definirPerfil", perfil);
+          commit('definirPerfil', perfil)
           commit(
-            "autenticacao/definirSessao",
+            'autenticacao/definirSessao',
             { ...sessao, nome: perfil.nome },
             { root: true },
-          );
+          )
         }
-        return perfil;
+        return perfil
       },
       async alterarSenha({ dispatch }, dados) {
-        await usuarios.alterarSenha(dados);
+        await usuarios.alterarSenha(dados)
         await dispatch(
-          "autenticacao/encerrarLocalmente",
-          "Senha alterada. Entre com a nova senha.",
+          'autenticacao/encerrarLocalmente',
+          'Senha alterada. Entre com a nova senha.',
           { root: true },
-        );
+        )
       },
       listarEnderecos: listar,
       cadastrarEndereco: (contexto, dados) =>
@@ -83,8 +83,8 @@ export function criarModuloUsuarios(usuarios, enderecos) {
       definirEnderecoPrincipal: (contexto, id) =>
         alterar(contexto, () => enderecos.principal(id)),
       consultarCep(contexto, { cep, sinal }) {
-        return enderecos.consultarCep(cep, sinal);
+        return enderecos.consultarCep(cep, sinal)
       },
     },
-  };
+  }
 }
