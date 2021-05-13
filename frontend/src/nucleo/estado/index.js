@@ -1,29 +1,29 @@
 /* global process: readonly */
-import Vue from "vue";
-import Vuex from "vuex";
-import { CHAVE_ARMAZENAMENTO_SESSAO } from "@/modulos/autenticacao/servicos/autenticacao";
-import { CHAVE_ARMAZENAMENTO_LOJA } from "@/compartilhado/servicos/fonte-dados-loja";
-import { criarModuloAutenticacao } from "@/modulos/autenticacao/estado/autenticacao";
-import { criarModuloCarrinho } from "@/modulos/carrinho/estado/carrinho";
-import { criarModuloNotificacoes } from "@/modulos/notificacoes/estado/notificacoes";
-import { criarModuloPedidos } from "@/modulos/pedidos/estado/pedidos";
-import { criarModuloProdutos } from "@/modulos/produtos/estado/produtos";
-import { criarModuloUsuarios } from "@/modulos/usuarios/estado/usuarios";
-import { criarModuloFretes } from "@/modulos/frete/estado/fretes";
-import { criarModuloAdministracao } from "@/modulos/administracao/estado/administracao";
-import { AMBIENTE } from "../configuracao/ambiente";
-import { criarServicosLoja } from "../configuracao/servicos";
+import Vue from 'vue'
+import Vuex from 'vuex'
+import { CHAVE_ARMAZENAMENTO_SESSAO } from '@/modulos/autenticacao/servicos/autenticacao'
+import { CHAVE_ARMAZENAMENTO_LOJA } from '@/compartilhado/servicos/fonte-dados-loja'
+import { criarModuloAutenticacao } from '@/modulos/autenticacao/estado/autenticacao'
+import { criarModuloCarrinho } from '@/modulos/carrinho/estado/carrinho'
+import { criarModuloNotificacoes } from '@/modulos/notificacoes/estado/notificacoes'
+import { criarModuloPedidos } from '@/modulos/pedidos/estado/pedidos'
+import { criarModuloProdutos } from '@/modulos/produtos/estado/produtos'
+import { criarModuloUsuarios } from '@/modulos/usuarios/estado/usuarios'
+import { criarModuloFretes } from '@/modulos/frete/estado/fretes'
+import { criarModuloAdministracao } from '@/modulos/administracao/estado/administracao'
+import { AMBIENTE } from '../configuracao/ambiente'
+import { criarServicosLoja } from '../configuracao/servicos'
 
-Vue.use(Vuex);
+Vue.use(Vuex)
 
-const CHAVE_MUDANCA_SESSAO = "malf-mudanca-sessao-api";
-const NAVEGADOR = typeof window === "undefined" ? null : window;
+const CHAVE_MUDANCA_SESSAO = 'malf-mudanca-sessao-api'
+const NAVEGADOR = typeof window === 'undefined' ? null : window
 
 function armazenamentoNavegador() {
   try {
-    return NAVEGADOR && NAVEGADOR.localStorage;
+    return NAVEGADOR && NAVEGADOR.localStorage
   } catch {
-    return null;
+    return null
   }
 }
 
@@ -34,19 +34,19 @@ export function criarEstadoGlobal({
   ambiente = AMBIENTE,
   requisitar,
 } = {}) {
-  let carregamentoEmAndamento;
+  let carregamentoEmAndamento
   const servicos = criarServicosLoja({
     ambiente,
     armazenamento,
     gerenciadorBloqueios,
     requisitar,
     aoCarregar: (quantidade) =>
-      estadoGlobal.commit("definirRequisicoes", quantidade),
-    aoExpirar: () => estadoGlobal.dispatch("autenticacao/expirar"),
-  });
+      estadoGlobal.commit('definirRequisicoes', quantidade),
+    aoExpirar: () => estadoGlobal.dispatch('autenticacao/expirar'),
+  })
 
   const estadoGlobal = new Vuex.Store({
-    strict: process.env.NODE_ENV !== "production",
+    strict: process.env.NODE_ENV !== 'production',
     state: {
       simulacao: ambiente.simulacao,
       requisicoes: 0,
@@ -68,134 +68,134 @@ export function criarEstadoGlobal({
     },
     mutations: {
       definirErroCarregamentoRota(estado, erro) {
-        estado.erroCarregamentoRota = erro;
+        estado.erroCarregamentoRota = erro
       },
       definirRequisicoes(estado, quantidade) {
-        estado.requisicoes = quantidade;
+        estado.requisicoes = quantidade
       },
       definirDadosLoja(estado, dadosLoja) {
-        if (!dadosLoja) return;
-        if (dadosLoja.produtos) estado.produtos.itens = dadosLoja.produtos;
-        if (dadosLoja.carrinho) estado.carrinho.linhas = dadosLoja.carrinho;
+        if (!dadosLoja) return
+        if (dadosLoja.produtos) estado.produtos.itens = dadosLoja.produtos
+        if (dadosLoja.carrinho) estado.carrinho.linhas = dadosLoja.carrinho
         if (dadosLoja.carrinhoApi)
-          estado.carrinho.dadosApi = dadosLoja.carrinhoApi;
-        if (dadosLoja.pedidos) estado.pedidos.itens = dadosLoja.pedidos;
+          estado.carrinho.dadosApi = dadosLoja.carrinhoApi
+        if (dadosLoja.pedidos) estado.pedidos.itens = dadosLoja.pedidos
         if (dadosLoja.notificacoes)
-          estado.notificacoes.itens = dadosLoja.notificacoes;
+          estado.notificacoes.itens = dadosLoja.notificacoes
       },
     },
     actions: {
       async inicializar({ dispatch }) {
-        const sessao = dispatch("autenticacao/restaurar");
+        const sessao = dispatch('autenticacao/restaurar')
         if (!ambiente.simulacao) {
           const carrinho = sessao
             .catch(() => {})
             .then(async () => {
-              const dados = await dispatch("carrinho/carregar");
+              const dados = await dispatch('carrinho/carregar')
               if (dados && dados.sincronizacaoPendente)
-                await dispatch("autenticacao/sincronizarCarrinho");
-            });
-          return Promise.allSettled([sessao, carrinho]);
+                await dispatch('autenticacao/sincronizarCarrinho')
+            })
+          return Promise.allSettled([sessao, carrinho])
         }
         return Promise.allSettled([
           sessao,
-          dispatch("carregarDadosLoja"),
-          dispatch("produtos/carregarCategorias"),
-        ]);
+          dispatch('carregarDadosLoja'),
+          dispatch('produtos/carregarCategorias'),
+        ])
       },
       carregarDadosLoja({ commit, dispatch }, opcoes) {
-        if (!servicos.fonteDados) return dispatch("produtos/carregarVitrine");
-        if (carregamentoEmAndamento && !opcoes) return carregamentoEmAndamento;
-        const anterior = carregamentoEmAndamento;
-        const exibirSituacao = !opcoes || !opcoes.silencioso;
+        if (!servicos.fonteDados) return dispatch('produtos/carregarVitrine')
+        if (carregamentoEmAndamento && !opcoes) return carregamentoEmAndamento
+        const anterior = carregamentoEmAndamento
+        const exibirSituacao = !opcoes || !opcoes.silencioso
         if (exibirSituacao)
-          commit("produtos/definirSituacaoCarregamento", { carregando: true });
+          commit('produtos/definirSituacaoCarregamento', { carregando: true })
         const solicitacao = (async () => {
-          if (anterior) await anterior;
+          if (anterior) await anterior
           try {
             commit(
-              "definirDadosLoja",
+              'definirDadosLoja',
               await servicos.fonteDados.carregar(opcoes),
-            );
+            )
             if (exibirSituacao)
-              commit("produtos/definirSituacaoCarregamento", {
+              commit('produtos/definirSituacaoCarregamento', {
                 carregando: false,
-              });
+              })
           } catch {
             if (exibirSituacao)
-              commit("produtos/definirSituacaoCarregamento", {
+              commit('produtos/definirSituacaoCarregamento', {
                 carregando: false,
-                erro: "Não foi possível carregar os dados da loja.",
-              });
+                erro: 'Não foi possível carregar os dados da loja.',
+              })
           }
-        })();
-        carregamentoEmAndamento = solicitacao;
+        })()
+        carregamentoEmAndamento = solicitacao
         solicitacao.finally(() => {
           if (carregamentoEmAndamento === solicitacao)
-            carregamentoEmAndamento = null;
-        });
-        return solicitacao;
+            carregamentoEmAndamento = null
+        })
+        return solicitacao
       },
       listarFormasPagamento() {
-        return servicos.pagamentos.listarFormas();
+        return servicos.pagamentos.listarFormas()
       },
       consultarPagamento(contexto, id) {
-        return servicos.pagamentos.consultar(id);
+        return servicos.pagamentos.consultar(id)
       },
       iniciarPagamento(contexto, id) {
-        return servicos.pagamentos.iniciar(id);
+        return servicos.pagamentos.iniciar(id)
       },
       reconciliarPagamento(contexto, id) {
-        return servicos.pagamentos.reconciliar(id);
+        return servicos.pagamentos.reconciliar(id)
       },
       solicitarEstorno(contexto, dados) {
-        return servicos.pagamentos.solicitarEstorno(dados);
+        return servicos.pagamentos.solicitarEstorno(dados)
       },
     },
-  });
+  })
 
   if (emissorEventos && !ambiente.simulacao) {
     estadoGlobal.subscribeAction({
       after({ type }) {
-        if (type === "autenticacao/entrar" || type === "autenticacao/sair") {
+        if (type === 'autenticacao/entrar' || type === 'autenticacao/sair') {
           try {
             if (armazenamento)
-              armazenamento.setItem(CHAVE_MUDANCA_SESSAO, String(Date.now()));
+              armazenamento.setItem(CHAVE_MUDANCA_SESSAO, String(Date.now()))
           } catch {
             /* A sessão continua no servidor. */
           }
         }
       },
-    });
-    emissorEventos.addEventListener("storage", ({ key: chave }) => {
-      if (chave !== CHAVE_MUDANCA_SESSAO) return;
-      servicos.http.invalidarCsrf();
-      estadoGlobal.dispatch("carrinho/limpar");
+    })
+    emissorEventos.addEventListener('storage', ({ key: chave }) => {
+      if (chave !== CHAVE_MUDANCA_SESSAO) return
+      servicos.http.invalidarCsrf()
+      estadoGlobal.dispatch('carrinho/limpar')
       estadoGlobal
-        .dispatch("autenticacao/restaurar", true)
-        .then(() => estadoGlobal.dispatch("carrinho/carregar"))
-        .catch(() => {});
-    });
+        .dispatch('autenticacao/restaurar', true)
+        .then(() => estadoGlobal.dispatch('carrinho/carregar'))
+        .catch(() => {})
+    })
   }
 
   if (emissorEventos && ambiente.simulacao) {
     emissorEventos.addEventListener(
-      "storage",
+      'storage',
       ({ key: chave, newValue: novoValor }) => {
         if (chave === CHAVE_ARMAZENAMENTO_SESSAO || chave === null)
-          estadoGlobal.dispatch("autenticacao/restaurar", true).catch(() => {});
+          estadoGlobal.dispatch('autenticacao/restaurar', true).catch(() => {})
         if (chave === CHAVE_ARMAZENAMENTO_LOJA || chave === null) {
-          estadoGlobal.dispatch("carregarDadosLoja", {
+          estadoGlobal.dispatch('carregarDadosLoja', {
             reiniciar: novoValor === null,
             silencioso: true,
-          });
-          estadoGlobal.dispatch("produtos/carregarCategorias", true);
+          })
+          estadoGlobal.dispatch('produtos/carregarCategorias', true)
         }
       },
-    );
+    )
   }
 
-  return estadoGlobal;
+  return estadoGlobal
 }
 
-export default criarEstadoGlobal();
+export default criarEstadoGlobal()
