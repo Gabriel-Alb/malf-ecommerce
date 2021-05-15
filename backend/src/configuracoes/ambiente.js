@@ -44,8 +44,10 @@ function opcional(valor, minimo, maximo) {
     : null;
 }
 
-function configurarPagamento(fonte, urlBackend) {
-  const protocolo = fonte.MERCADO_PAGO_PROTOCOLO || "ipn";
+function configurarPagamento(fonte, nome, urlFrontend, urlBackend) {
+  const ambiente = fonte.MERCADO_PAGO_AMBIENTE || (nome === "teste" ? "teste" : "sandbox");
+  const comercial = ["homologacao", "producao"].includes(ambiente);
+  const protocolo = fonte.MERCADO_PAGO_PROTOCOLO || (comercial ? "webhook" : "ipn");
   const segredoWebhook = fonte.MERCADO_PAGO_SEGREDO_WEBHOOK || "";
   const conta = fonte.MERCADO_PAGO_IDENTIFICADOR_CONTA || "";
   const token = fonte.MERCADO_PAGO_ACCESS_TOKEN || "";
@@ -55,14 +57,28 @@ function configurarPagamento(fonte, urlBackend) {
   const notificacaoValida =
     !notificacao ||
     (notificacao === destinoEsperado && notificacao.startsWith("https://"));
-  const habilitado =
-    fonte.PAGAMENTO_HABILITADO === "true" &&
+  const origensComerciais = [urlFrontend, urlBackend].every((origem) => {
+    const url = new URL(origem);
+    return url.protocol === "https:" && !ENDERECOS_LOCAIS.includes(url.hostname);
+  });
+  const configuracaoValida =
     /^[1-9]\d{0,29}$/.test(conta) &&
     ["ipn", "webhook"].includes(protocolo) &&
     (protocolo !== "webhook" || segredoWebhook.length >= 32) &&
-    notificacaoValida;
+    notificacaoValida &&
+    ((nome === "teste" && ambiente === "teste" && !token) ||
+      (nome === "desenvolvimento" && (
+        (ambiente === "sandbox" && /^TEST-[A-Za-z0-9_-]+$/.test(token)) ||
+        (comercial && /^APP_USR-[A-Za-z0-9_-]+$/.test(token) &&
+          protocolo === "webhook" && origensComerciais)
+      )));
+  const habilitado = fonte.PAGAMENTO_HABILITADO === "true";
+  if (habilitado && !configuracaoValida)
+    throw new Error("Confira o ambiente, as credenciais e as URLs do Mercado Pago.");
   return {
     habilitado,
+    ambiente,
+    comercial,
     protocolo,
     segredoWebhook,
     conta,
@@ -104,6 +120,8 @@ function configurarCorreios(fonte, nome) {
   const usuario = fonte.CORREIOS_USUARIO || "";
   const acesso = fonte.CORREIOS_CODIGO_ACESSO || "";
   const cartao = fonte.CORREIOS_CARTAO_POSTAGEM || "";
+  const contrato = fonte.CORREIOS_CONTRATO || "";
+  const dr = fonte.CORREIOS_DR || "";
   const pac = fonte.CORREIOS_CODIGO_PAC || "";
   const sedex = fonte.CORREIOS_CODIGO_SEDEX || "";
   if (
@@ -119,14 +137,22 @@ function configurarCorreios(fonte, nome) {
       "Configure as credenciais, o cartão e os códigos distintos de PAC e SEDEX em CORREIOS_*.",
     );
   }
+  if (
+    (contrato && !/^\d{1,20}$/.test(contrato)) ||
+    (dr && !/^\d{1,2}$/.test(dr))
+  ) {
+    throw new Error("Confira CORREIOS_CONTRATO e CORREIOS_DR.");
+  }
   return {
     modo,
     origem: destino,
     usuario,
     acesso,
     cartao,
+    contrato,
+    dr: dr === "" ? null : Number(dr),
     modalidades: { pac, sedex },
-    timeout: opcional(fonte.CORREIOS_TIMEOUT, 1, 15000) || 3500,
+    timeout: inteiro(fonte.CORREIOS_TIMEOUT, 3500, "CORREIOS_TIMEOUT", 1, 15000),
   };
 }
 
@@ -137,16 +163,31 @@ function configurarEmails(fonte, nome, urlFrontend) {
   if (!modos.includes(modo)) throw new Error("Confira EMAIL_MODO para o ambiente selecionado.");
   if (modo !== "sendgrid") return { modo };
 
+  const ambiente = fonte.EMAIL_AMBIENTE;
+  if (!["homologacao", "producao"].includes(ambiente)) {
+    throw new Error("Defina EMAIL_AMBIENTE como homologacao ou producao para SendGrid.");
+  }
+
   const remetente = normalizarEmail(fonte.EMAIL_REMETENTE);
+  const responderPara = normalizarEmail(fonte.EMAIL_RESPONDER_PARA || remetente);
+  const listaTeste = (fonte.EMAIL_DESTINATARIOS_TESTE || "").trim();
+  const destinatariosTeste = listaTeste ? listaTeste.split(",").map(normalizarEmail) : [];
+  if (ambiente === "homologacao" && (!destinatariosTeste.length || destinatariosTeste.includes(""))) {
+    throw new Error("Informe endereços válidos em EMAIL_DESTINATARIOS_TESTE para homologação.");
+  }
+  if (ambiente === "producao" && listaTeste) {
+    throw new Error("Use EMAIL_DESTINATARIOS_TESTE somente em homologação.");
+  }
   const chaveApi = fonte.EMAIL_API_CHAVE || "";
   const chaveFila = fonte.EMAIL_FILA_CHAVE || "";
   if (!remetente || !/^SG\.[a-zA-Z0-9._-]{1,252}$/.test(chaveApi)) {
     throw new Error("Configure EMAIL_API_CHAVE e EMAIL_REMETENTE válidos para SendGrid.");
   }
+  if (!responderPara) throw new Error("Confira EMAIL_RESPONDER_PARA.");
   if (!/^[a-f0-9]{64}$/i.test(chaveFila)) throw new Error("Configure EMAIL_FILA_CHAVE com 32 bytes aleatórios em hexadecimal.");
   if (!urlFrontend.startsWith("https:")) throw new Error("Use HTTPS em URL_FRONTEND com o SendGrid habilitado.");
   return {
-    modo, remetente, chaveApi, chaveFila,
+    modo, ambiente, remetente, responderPara, destinatariosTeste, chaveApi, chaveFila,
     timeout: inteiro(fonte.EMAIL_TIMEOUT, 5000, "EMAIL_TIMEOUT", 1, 15000),
     intervaloMs: inteiro(fonte.EMAIL_INTERVALO_SEGUNDOS, 5, "EMAIL_INTERVALO_SEGUNDOS", 1, 300) * 1000,
   };
@@ -205,7 +246,7 @@ function lerAmbiente(fonte = process.env) {
         1,
         604800,
       ) * 1000,
-    pagamento: configurarPagamento(fonte, urlBackend),
+    pagamento: configurarPagamento(fonte, nome, urlFrontend, urlBackend),
     emails: configurarEmails(fonte, nome, urlFrontend),
     rotinasFinanceiras: {
       expiracaoMs:
@@ -230,7 +271,8 @@ function lerAmbiente(fonte = process.env) {
       cepOrigem: fonte.CORREIOS_CEP_ORIGEM,
       timeout: opcional(fonte.CORREIOS_TIMEOUT, 1, 15000) || 3500,
       validadeMs:
-        (opcional(fonte.FRETE_VALIDADE_COTACAO, 1, 3600) || 900) * 1000,
+        inteiro(fonte.FRETE_VALIDADE_COTACAO, 900, "FRETE_VALIDADE_COTACAO", 1, 3600) *
+        1000,
       embalagemGr: opcional(fonte.FRETE_EMBALAGEM_PESO_GR, 1, 30000),
       espessuraMm: opcional(fonte.FRETE_EMBALAGEM_ESPESSURA_MM, 1, 500),
     },

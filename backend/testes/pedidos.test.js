@@ -274,17 +274,22 @@ executarIntegracao("Pedidos e reservas com PostgreSQL", () => {
     });
   });
 
-  test("expede e rastreia um pedido previamente aprovado na fixture isolada", async () => {
+  test("expede um pedido aprovado e descarta o rastreamento anterior à postagem", async () => {
     const admin = await loja.navegador();
     await admin.entrar(await loja.conta("administrador"));
     const compra = await loja.compra();
     const pedido = await registrar(compra);
-    const { Pedido, Pagamento } = loja.modelos;
+    const { Pedido, Pagamento, ItemPedido, ReservaEstoque } = loja.modelos;
     await Pagamento.update(
       { situacao: "aprovado" },
       { where: { pedidoId: pedido.id } },
     );
     await Pedido.update({ situacao: "pago" }, { where: { id: pedido.id } });
+    const item = await ItemPedido.findOne({ where: { pedidoId: pedido.id } });
+    await ReservaEstoque.update(
+      { situacao: "confirmada", finalizadaEm: new Date() },
+      { where: { itemPedidoId: item.id } },
+    );
     const editar = (situacao, rastreamento) =>
       admin.enviar("patch", "/administracao/pedidos/" + pedido.id, {
         situacao,
@@ -310,9 +315,9 @@ executarIntegracao("Pedidos e reservas com PostgreSQL", () => {
     const rastreio = await compra.navegador
       .get("/pedidos/" + pedido.id + "/rastreamento")
       .expect(200);
-    expect(rastreio.body).toMatchObject({
+    expect(rastreio.body).toEqual({
       codigo: codigoRastreamento,
-      eventos: [{ descricao: "Objeto entregue" }],
+      eventos: [],
     });
     expect((await editar("entregue").expect(200)).body.situacaoEnvio).toBe(
       "entregue",

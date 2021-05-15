@@ -2,14 +2,16 @@ const { createHash } = require("crypto");
 const { Op } = require("sequelize");
 const { PROVEDOR } = require("./mercado-pago");
 
-function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar) {
+function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar, escopoProvedor, legado) {
   const emExecucao = new Map();
-  const filtro = {
+  const filtro = () => ({
     provedor: PROVEDOR,
     tipo: "notificacao",
     aplicadoEm: null,
     dados: { [Op.contains]: { verificado: true } },
-  };
+    escopoProvedor: legado ? { [Op.or]: [escopoProvedor, null] } : escopoProvedor,
+    [Op.or]: [{ tentarApos: null }, { tentarApos: { [Op.lte]: new Date() } }],
+  });
 
   async function registrar(aviso, confirmados) {
     const referencia = confirmados?.[0]?.referencia;
@@ -23,13 +25,14 @@ function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar) {
     );
     const chave = createHash("sha256")
       .update(
-        JSON.stringify([aviso.recurso, aviso.id, aviso.assinatura || estados]),
+        JSON.stringify([escopoProvedor, aviso.recurso, aviso.id, aviso.assinatura || estados]),
       )
       .digest("hex");
     const [evento] = await EventoPagamento.findOrCreate({
       where: { provedor: PROVEDOR, eventoExterno: "aviso:" + chave },
       defaults: {
         tipo: "notificacao",
+        escopoProvedor,
         dados: {
           recurso: aviso.recurso,
           id: aviso.id,
@@ -47,11 +50,17 @@ function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar) {
     const execucao = (async () => {
       for (const pagamento of dados ?? (await buscarAviso(evento.dados)))
         await aplicar(pagamento);
-      await evento.update({ aplicadoEm: new Date() });
+      await evento.update({ aplicadoEm: new Date(), tentarApos: null });
     })();
     emExecucao.set(chave, execucao);
     try {
       await execucao;
+    } catch (erro) {
+      await EventoPagamento.update(
+        { tentarApos: new Date(Date.now() + 60000) },
+        { where: { id: evento.id, aplicadoEm: null } },
+      );
+      throw erro;
     } finally {
       emExecucao.delete(chave);
     }
@@ -59,8 +68,7 @@ function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar) {
 
   async function receber(aviso) {
     if (aviso.assinatura) {
-      const evento = await registrar(aviso);
-      if (!evento.aplicadoEm) await processar(evento);
+      await registrar(aviso);
       return;
     }
 
@@ -71,6 +79,7 @@ function criarServicoNotificacoes(EventoPagamento, buscarAviso, aplicar) {
     if (confirmados.length) {
       const evento = await registrar(aviso, confirmados);
       if (!evento.aplicadoEm) await processar(evento, confirmados);
+      else for (const pagamento of confirmados) await aplicar(pagamento);
     }
   }
 

@@ -1,1 +1,1 @@
-export default "produto-teste.png";
+export default 'produto-teste.png'

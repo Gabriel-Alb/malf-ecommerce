@@ -78,6 +78,7 @@ module.exports = (definir) => {
     provedor: { type: Tipos.STRING(64) },
     referenciaExterna: { type: Tipos.STRING(160) },
     preferenciaId: { type: Tipos.STRING(160) },
+    contextoProvedor: { type: Tipos.JSONB },
     enderecoPagamento: { type: Tipos.STRING(512) },
     preferenciaExpiraEm: { type: Tipos.DATE },
     pagamentoExterno: { type: Tipos.STRING(30) },
@@ -85,6 +86,8 @@ module.exports = (definir) => {
     atualizadoNoProvedorEm: { type: Tipos.DATE },
     motivo: { type: Tipos.STRING(80) },
     divergencia: { type: Tipos.STRING(80) },
+    composicaoProvedor: { type: Tipos.JSONB },
+    conciliadoEm: { type: Tipos.DATE },
     cupomConsolidadoEm: { type: Tipos.DATE },
     forma: { type: Tipos.STRING(10) },
     parcelas: { type: Tipos.SMALLINT, allowNull: false },
@@ -105,6 +108,8 @@ module.exports = (definir) => {
     },
     pagamentoId: { type: Tipos.BIGINT },
     provedor: { type: Tipos.STRING(64), allowNull: false },
+    escopoProvedor: { type: Tipos.STRING(48) },
+    tentarApos: { type: Tipos.DATE },
     eventoExterno: { type: Tipos.STRING(160), allowNull: false },
     tipo: { type: Tipos.STRING(80), allowNull: false },
     aplicadoEm: { type: Tipos.DATE },
@@ -133,7 +138,22 @@ module.exports = (definir) => {
     },
     postadoEm: { type: Tipos.DATE },
     entregueEm: { type: Tipos.DATE },
+    responsavelId: { type: Tipos.BIGINT },
+    rastreamentoAtualizadoEm: { type: Tipos.DATE },
+    ultimoEstadoCorreiosEm: { type: Tipos.DATE },
   });
+
+  definir("MovimentacaoEnvio", "movimentacoes_envios", {
+    id: { type: Tipos.BIGINT, primaryKey: true, autoIncrement: true },
+    envioId: { type: Tipos.BIGINT, allowNull: false },
+    chave: { type: Tipos.STRING(100), allowNull: false },
+    origem: { type: Tipos.STRING(16), allowNull: false },
+    tipo: { type: Tipos.STRING(24), allowNull: false },
+    descricao: { type: Tipos.STRING(500) },
+    localizacao: { type: Tipos.STRING(380) },
+    usuarioId: { type: Tipos.BIGINT },
+    ocorridoEm: { type: Tipos.DATE, allowNull: false },
+  }, { updatedAt: false });
 
   definir("IdempotenciaPedido", "idempotencias_pedidos", {
     id: {

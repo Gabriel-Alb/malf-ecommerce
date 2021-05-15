@@ -1,7 +1,7 @@
 const { idValido } = require("../validacoes/fretes");
-const { validarAtualizacao, validarFiltros } = require("../validacoes/pedidos");
+const { validarAtualizacao, validarFiltros, validarFiltrosExpedicao } = require("../validacoes/pedidos");
 
-module.exports = (pedidos, contexto, podeSolicitarEstorno) => {
+module.exports = (pedidos, contexto, podeSolicitarEstorno, correios) => {
   const id = (requisicao) => idValido(requisicao.params.id, "pedidoId");
   const financeiroAdministrativo = (pedido, usuario) => {
     if (pedido.financeiro)
@@ -9,6 +9,15 @@ module.exports = (pedidos, contexto, podeSolicitarEstorno) => {
     return pedido;
   };
   return {
+    async listarExpedicao(requisicao, resposta) {
+      resposta.json(await pedidos.listarExpedicao(validarFiltrosExpedicao(requisicao.query)));
+    },
+    async sincronizarRastreamento(requisicao, resposta) {
+      const pedido = await pedidos.sincronizarRastreamento(
+        id(requisicao), requisicao.usuario, contexto(requisicao), correios,
+      );
+      resposta.json(financeiroAdministrativo(pedido, requisicao.usuario));
+    },
     listar: (administrativo) => async (requisicao, resposta) => {
       resposta.json(
         await pedidos.listar(

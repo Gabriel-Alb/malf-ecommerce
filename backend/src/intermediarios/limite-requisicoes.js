@@ -5,6 +5,7 @@ const ErroAplicacao = require("../utilitarios/erros");
 
 const JANELA = 15 * 60;
 const LIMITES = {
+  csrf: [240],
   cadastro: [20, 5],
   entrar: [40, 6],
   recuperacao: [25, 5],

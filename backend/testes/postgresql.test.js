@@ -1,4 +1,4 @@
-const { randomBytes } = require("crypto");
+const { createHmac, randomBytes } = require("crypto");
 const { promisify } = require("util");
 const requisitar = require("supertest");
 const { conectarBanco } = require("../src/configuracoes/banco");
@@ -17,6 +17,7 @@ executarIntegracao("PostgreSQL isolado e migrado", () => {
   const ambiente = lerAmbiente({
     AMBIENTE: "teste",
     SESSAO_SEGREDO: randomBytes(32).toString("hex"),
+    PROXY_LOCAL: "true",
   });
   const marcador = randomBytes(8).toString("hex");
 
@@ -49,6 +50,33 @@ executarIntegracao("PostgreSQL isolado e migrado", () => {
     expect(persistida.body).toEqual(resposta.body);
   });
 
+  test("limita novos desafios por IP e mantém o desafio da sessão existente", async () => {
+    const aplicacao = requisitar(criarAplicacao({
+      ambiente, armazenamentoSessao: armazenamento, banco,
+    }));
+    const ip = "192.0.2.10";
+    const desafio = () => aplicacao.get("/api/v1/autenticacao/csrf").set("X-Forwarded-For", ip);
+    const inicial = await desafio().expect(200);
+    const chave = createHmac("sha256", ambiente.segredo)
+      .update(JSON.stringify(["csrf", "ip", ip]))
+      .digest("hex");
+    try {
+      await banco.query("UPDATE limites_autenticacao SET tentativas = 240 WHERE chave = $chave", {
+        bind: { chave },
+      });
+      const limitada = await desafio().expect(429);
+      expect(limitada.headers["retry-after"]).toMatch(/^\d+$/);
+      expect(limitada.headers["set-cookie"]).toBeUndefined();
+      const cookie = inicial.headers["set-cookie"][0].split(";")[0];
+      const existente = await desafio().set("Cookie", cookie).expect(200);
+      expect(existente.body).toEqual(inicial.body);
+    } finally {
+      await banco.query("DELETE FROM limites_autenticacao WHERE chave = $chave", {
+        bind: { chave },
+      });
+    }
+  });
+
   test("ignora sessões vencidas e impede regravação após revogação", async () => {
     const lerSessao = promisify(armazenamento.get.bind(armazenamento));
     const gravarSessao = promisify(armazenamento.set.bind(armazenamento));
@@ -79,7 +107,7 @@ executarIntegracao("PostgreSQL isolado e migrado", () => {
     const [linhas] = await banco.query(`
       SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'
     `);
-    expect(Object.keys(modelos)).toHaveLength(24);
+    expect(Object.keys(modelos)).toHaveLength(25);
     for (const modelo of Object.values(modelos)) {
       const tabela = modelo.getTableName();
       const colunas = linhas

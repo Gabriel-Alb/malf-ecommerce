@@ -6,7 +6,7 @@ const { criarModeloEmail, TIPOS_EMAIL } = require("./modelos-email");
 const INTERVALOS_MS = [60000, 300000, 1800000];
 const MAX_ESPERA_MS = 7 * 24 * 3600000;
 const TAMANHO_LOTE = 10;
-const FALHAS_CONHECIDAS = /^(http-[45][0-9]{2}|timeout|conexao-indisponivel|falha-de-rede|resposta-inesperada)$/;
+const FALHAS_CONHECIDAS = /^(http-[45][0-9]{2}|timeout|conexao-indisponivel|falha-de-rede|resposta-inesperada|destinatario-nao-autorizado)$/;
 
 function chaveDaFila(ambiente, transporte) {
   if (ambiente.emails?.modo === "sendgrid") return Buffer.from(ambiente.emails.chaveFila, "hex");

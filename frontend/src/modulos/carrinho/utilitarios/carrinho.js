@@ -2,13 +2,13 @@ import {
   estoqueDisponivel,
   buscarProduto,
   buscarVariacao,
-} from "@/modulos/produtos/utilitarios/produtos";
+} from '@/modulos/produtos/utilitarios/produtos'
 
 export function montarItensCarrinho(linhas, produtos) {
   return linhas.flatMap(({ produtoId, tamanho, quantidade, variacaoId }) => {
-    const produto = buscarProduto(produtos, produtoId);
-    if (!produto) return [];
-    const variacao = buscarVariacao(produto, variacaoId, tamanho);
+    const produto = buscarProduto(produtos, produtoId)
+    if (!produto) return []
+    const variacao = buscarVariacao(produto, variacaoId, tamanho)
     return [
       {
         produto,
@@ -20,6 +20,6 @@ export function montarItensCarrinho(linhas, produtos) {
           variacao && variacao.preco != null ? variacao.preco : produto.preco,
         disponivel: estoqueDisponivel(produto, tamanho, variacaoId),
       },
-    ];
-  });
+    ]
+  })
 }

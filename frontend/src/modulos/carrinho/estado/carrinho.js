@@ -1,60 +1,60 @@
-import { assinaturaComposicaoFrete } from "@/modulos/frete/utilitarios/frete";
-import { montarItensCarrinho } from "../utilitarios/carrinho";
+import { assinaturaComposicaoFrete } from '@/modulos/frete/utilitarios/frete'
+import { montarItensCarrinho } from '../utilitarios/carrinho'
 import {
   calcularTotalPedido,
   calcularSubtotalCentavos,
-} from "@/compartilhado/utilitarios/valores-monetarios";
+} from '@/compartilhado/utilitarios/valores-monetarios'
 
 export function criarModuloCarrinho(servico) {
-  let fila = Promise.resolve();
-  let versao = 0;
-  let leitura;
+  let fila = Promise.resolve()
+  let versao = 0
+  let leitura
 
   function executar({ commit, getters, rootState }, operacao, dados) {
-    const revisao = versao;
+    const revisao = versao
     const solicitacao = fila.then(async () => {
-      if (revisao !== versao) return;
-      commit("definirCarregamento", { carregando: true });
+      if (revisao !== versao) return
+      commit('definirCarregamento', { carregando: true })
       try {
-        const resposta = await servico[operacao](dados);
+        const resposta = await servico[operacao](dados)
         if (revisao === versao) {
-          if (operacao !== "carregar")
+          if (operacao !== 'carregar')
             commit(
-              "definirAvisosSincronizacao",
-              operacao === "sincronizar"
+              'definirAvisosSincronizacao',
+              operacao === 'sincronizar'
                 ? resposta.dadosLoja.carrinhoApi.avisos
                 : [],
-            );
-          const cotacao = rootState.fretes.cotacao;
+            )
+          const cotacao = rootState.fretes.cotacao
           const composicao =
-            cotacao && assinaturaComposicaoFrete(getters.itens);
+            cotacao && assinaturaComposicaoFrete(getters.itens)
           commit(
-            "definirDadosLoja",
-            operacao === "carregar"
+            'definirDadosLoja',
+            operacao === 'carregar'
               ? { carrinhoApi: resposta }
               : resposta.dadosLoja,
             { root: true },
-          );
+          )
           if (
             cotacao &&
             composicao !== assinaturaComposicaoFrete(getters.itens)
           ) {
-            commit("fretes/definirCotacao", null, { root: true });
+            commit('fretes/definirCotacao', null, { root: true })
           }
-          commit("definirCarregamento", { carregando: false });
-          return resposta;
+          commit('definirCarregamento', { carregando: false })
+          return resposta
         }
       } catch (erro) {
         if (revisao === versao)
-          commit("definirCarregamento", {
+          commit('definirCarregamento', {
             carregando: false,
             erro: erro.message,
-          });
-        throw erro;
+          })
+        throw erro
       }
-    });
-    fila = solicitacao.catch(() => {});
-    return solicitacao;
+    })
+    fila = solicitacao.catch(() => {})
+    return solicitacao
   }
 
   return {
@@ -64,7 +64,7 @@ export function criarModuloCarrinho(servico) {
       dadosApi: null,
       cupom: null,
       carregando: Boolean(servico.carregar),
-      erro: "",
+      erro: '',
       avisosSincronizacao: [],
     }),
     getters: {
@@ -104,14 +104,14 @@ export function criarModuloCarrinho(servico) {
           ? Math.round(getters.subtotalCentavos / 10) / 100
           : 0,
       modalidadeFrete: (estado, getters, raiz) => {
-        const { cotacao } = raiz.fretes;
+        const { cotacao } = raiz.fretes
         return (
           (cotacao &&
             cotacao.opcoes.find(
               (opcao) => opcao.codigo === cotacao.codigoSelecionado,
             )) ||
           null
-        );
+        )
       },
       total: ({ dadosApi }, getters) =>
         calcularTotalPedido(
@@ -123,13 +123,13 @@ export function criarModuloCarrinho(servico) {
     },
     mutations: {
       definirAvisosSincronizacao(estado, avisos = []) {
-        estado.avisosSincronizacao = avisos;
+        estado.avisosSincronizacao = avisos
       },
       definirCupom(estado, cupom) {
-        estado.cupom = cupom;
+        estado.cupom = cupom
       },
-      definirCarregamento(estado, { carregando, erro = "" }) {
-        Object.assign(estado, { carregando, erro });
+      definirCarregamento(estado, { carregando, erro = '' }) {
+        Object.assign(estado, { carregando, erro })
       },
       limpar(estado) {
         Object.assign(estado, {
@@ -137,54 +137,54 @@ export function criarModuloCarrinho(servico) {
           dadosApi: null,
           cupom: null,
           carregando: false,
-          erro: "",
+          erro: '',
           avisosSincronizacao: [],
-        });
+        })
       },
     },
     actions: {
       carregar(contexto) {
-        if (!servico.carregar) return;
-        if (leitura) return leitura;
-        const solicitacao = executar(contexto, "carregar").finally(() => {
-          if (leitura === solicitacao) leitura = null;
-        });
-        leitura = solicitacao;
-        return solicitacao;
+        if (!servico.carregar) return
+        if (leitura) return leitura
+        const solicitacao = executar(contexto, 'carregar').finally(() => {
+          if (leitura === solicitacao) leitura = null
+        })
+        leitura = solicitacao
+        return solicitacao
       },
       sincronizar(contexto) {
-        return servico.sincronizar && executar(contexto, "sincronizar");
+        return servico.sincronizar && executar(contexto, 'sincronizar')
       },
       limpar({ commit }) {
-        versao += 1;
-        leitura = null;
-        commit("limpar");
-        commit("fretes/definirCotacao", null, { root: true });
+        versao += 1
+        leitura = null
+        commit('limpar')
+        commit('fretes/definirCotacao', null, { root: true })
       },
       async esvaziar(contexto) {
-        await executar(contexto, "esvaziar");
-        if (!servico.carregar) contexto.commit("definirCupom", null);
+        await executar(contexto, 'esvaziar')
+        if (!servico.carregar) contexto.commit('definirCupom', null)
       },
       adicionarItem: (contexto, dados) =>
-        executar(contexto, "adicionarItem", dados),
+        executar(contexto, 'adicionarItem', dados),
       definirQuantidade: (contexto, dados) =>
-        executar(contexto, "definirQuantidade", dados),
+        executar(contexto, 'definirQuantidade', dados),
       removerItem: (contexto, dados) =>
-        executar(contexto, "removerItem", dados),
+        executar(contexto, 'removerItem', dados),
       aplicarCupom(contexto, codigo) {
         if (servico.aplicarCupom)
-          return executar(contexto, "aplicarCupom", codigo);
-        if (codigo.trim().toUpperCase() !== "MALF10")
-          throw new Error("Cupom inválido. Na demonstração, use MALF10.");
-        contexto.commit("definirCupom", "MALF10");
+          return executar(contexto, 'aplicarCupom', codigo)
+        if (codigo.trim().toUpperCase() !== 'MALF10')
+          throw new Error('Cupom inválido. Na demonstração, use MALF10.')
+        contexto.commit('definirCupom', 'MALF10')
       },
       removerCupom(contexto) {
-        if (servico.removerCupom) return executar(contexto, "removerCupom");
-        contexto.commit("definirCupom", null);
+        if (servico.removerCupom) return executar(contexto, 'removerCupom')
+        contexto.commit('definirCupom', null)
       },
       resumir(contexto, { sinal, ...dados }) {
-        return servico.resumir(dados, sinal);
+        return servico.resumir(dados, sinal)
       },
     },
-  };
+  }
 }

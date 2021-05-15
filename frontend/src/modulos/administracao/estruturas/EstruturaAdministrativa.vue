@@ -84,6 +84,8 @@ const ATALHOS = [
   { rota: 'categorias-administrativas', icone: 'produtos', rotulo: 'Categorias' },
   { rota: 'cupons-administrativos', icone: 'adicionar', rotulo: 'Cupons', somenteApi: true },
   { rota: 'pedidos-administrativos', icone: 'pedidos', rotulo: 'Vendas e pedidos' },
+  { rota: 'expedicao-administrativa', icone: 'pedidos', rotulo: 'Expedição', somenteApi: true },
+  { rota: 'financeiro-administrativo', icone: 'pedidos', rotulo: 'Financeiro', somenteApi: true },
   { rota: 'notificacoes-administrativas', icone: 'sino', rotulo: 'Notificações' },
 ]
 

@@ -1,9 +1,11 @@
 const { TIPOS_EMAIL } = require("./notificacoes-email");
 const { randomBytes } = require("crypto");
-const { Op, QueryTypes } = require("sequelize");
+const { Op, QueryTypes, Transaction } = require("sequelize");
 const { bloquearEstoque, movimentarReservado } = require("./estoque");
 const { sessaoObrigatoria } = require("../intermediarios/autenticacao");
 const ErroAplicacao = require("../utilitarios/erros");
+const { historicoFinanceiro } = require("./financeiro");
+const { criarExpedicao, EM_CURSO } = require("./expedicao");
 
 const PASSOS_EXPEDICAO = {
   pago: "preparando",
@@ -42,10 +44,11 @@ function podeLiberar(pedido, pagamento, envio) {
   );
 }
 
-function podeAvancarEnvio(pedido, pagamento) {
+function podeAvancarEnvio(pedido, pagamento, envio) {
   if (pedido.situacao === "enviado")
-    return Boolean(pagamento?.aprovadoEm || pagamento?.situacao === "aprovado");
-  return pagamento?.situacao === "aprovado" && !pagamento.divergencia;
+    return EM_CURSO.includes(envio?.situacao);
+  return envio?.situacao === "pendente" &&
+    pagamento?.situacao === "aprovado" && !pagamento.divergencia;
 }
 
 function resumir(pedido, pagamento, envio, administrativo) {
@@ -65,7 +68,7 @@ function resumir(pedido, pagamento, envio, administrativo) {
           divergenciaFinanceira: Boolean(pagamento?.divergencia),
           situacoesPermitidas: [
             ...(podeLiberar(pedido, pagamento, envio) ? ["cancelado"] : []),
-            ...(podeAvancarEnvio(pedido, pagamento) &&
+            ...(podeAvancarEnvio(pedido, pagamento, envio) &&
             PASSOS_EXPEDICAO[pedido.situacao]
               ? [PASSOS_EXPEDICAO[pedido.situacao]]
               : []),
@@ -121,8 +124,8 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
     Envio,
     Cupom,
     RegistroAuditoria,
-    EventoPagamento,
   } = banco.models;
+  const expedicao = criarExpedicao(banco);
 
   async function criar(usuario, compra, snapshot, agora, transaction) {
     const opcoes = { transaction };
@@ -262,6 +265,9 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
   }
 
   async function detalhe(id, usuarioId, transaction) {
+    if (!transaction)
+      return banco.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+        (transacao) => detalhe(id, usuarioId, transacao));
     const pedido = await Pedido.findOne({
       where: { id, ...(usuarioId == null ? {} : { usuarioId }) },
       transaction,
@@ -273,8 +279,10 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
       order: [[{ model: ItemPedido, as: "itens" }, "id", "ASC"]],
     });
     if (!pedido) throw naoEncontrado();
-    const detalhe = detalhar(pedido, usuarioId == null);
-    if (usuarioId != null || !pedido.pagamento) return detalhe;
+    const resposta = detalhar(pedido, usuarioId == null);
+    resposta.expedicao = await expedicao.consultar(pedido, usuarioId == null, transaction);
+    if (resposta.expedicao?.bloqueio) resposta.situacoesPermitidas = [];
+    if (usuarioId != null || !pedido.pagamento) return resposta;
     const {
       forma,
       situacao,
@@ -283,16 +291,13 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
       aprovadoEm,
       motivo,
       divergencia,
+      provedor,
+      contextoProvedor,
+      conciliadoEm,
+      composicaoProvedor,
     } = pedido.pagamento;
-    const eventos = await EventoPagamento.findAll({
-      where: { pagamentoId: pedido.pagamento.id },
-      attributes: ["id", "tipo", "dados", "criadoEm"],
-      order: [["id", "DESC"]],
-      limit: 50,
-      transaction,
-    });
     return {
-      ...detalhe,
+      ...resposta,
       financeiro: {
         forma,
         situacao,
@@ -301,7 +306,15 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
         aprovadoEm,
         motivo,
         divergencia,
-        eventos,
+        provedor,
+        ambiente: contextoProvedor?.ambiente ?? null,
+        conciliadoEm,
+        composicaoProvedor,
+        composicaoPedido: {
+          brutoCentavos: pedido.subtotalCentavos, descontoCentavos: pedido.descontoCentavos,
+          freteCentavos: pedido.freteCentavos, totalCentavos: pedido.totalCentavos,
+        },
+        ...(await historicoFinanceiro(banco, pedido.pagamento, transaction)),
       },
     };
   }
@@ -377,44 +390,41 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
       opcoes,
     );
     await envio.update({ situacao: "cancelado" }, opcoes);
+    await expedicao.registrar(envio, situacao, agora, transaction);
     await pedido.update({ situacao }, opcoes);
     return true;
   }
 
   async function expedir(
     { pedido, pagamento, envio },
-    { situacao, rastreamento },
+    { situacao, rastreamento, postadoEm },
     agora,
     transaction,
+    usuarioId,
   ) {
     if (
-      !podeAvancarEnvio(pedido, pagamento) ||
-      !envio ||
-      PASSOS_EXPEDICAO[pedido.situacao] !== situacao
+      !podeAvancarEnvio(pedido, pagamento, envio) ||
+      PASSOS_EXPEDICAO[pedido.situacao] !== situacao ||
+      await expedicao.motivoBloqueio(pedido, envio, transaction)
     )
       throw transicaoInvalida();
     const opcoes = { transaction };
+    let tipo = situacao;
+    let ocorridoEm = agora;
     if (situacao === "enviado") {
-      if (!rastreamento || envio.situacao !== "pendente")
+      if (!rastreamento || (postadoEm && (postadoEm > agora || postadoEm < pedido.criadoEm)))
         throw transicaoInvalida();
-      await envio.update(
-        {
-          situacao: "postado",
-          codigoRastreamento: rastreamento,
-          postadoEm: agora,
-        },
-        opcoes,
-      );
-    } else {
-      if (rastreamento && rastreamento !== envio.codigoRastreamento)
-        throw transicaoInvalida();
-      if (situacao === "entregue") {
-        if (!["postado", "transito"].includes(envio.situacao))
-          throw transicaoInvalida();
-        await envio.update({ situacao: "entregue", entregueEm: agora }, opcoes);
-      }
-    }
+      tipo = "postado";
+      ocorridoEm = postadoEm || agora;
+      await envio.update({
+        situacao: "postado", codigoRastreamento: rastreamento, postadoEm: ocorridoEm,
+        responsavelId: usuarioId,
+      }, opcoes);
+    } else if (situacao === "entregue") {
+      await envio.update({ situacao: "entregue", entregueEm: agora }, opcoes);
+    } else if (situacao === "aguardando-envio") tipo = "embalado";
     await pedido.update({ situacao }, opcoes);
+    await expedicao.registrar(envio, tipo, ocorridoEm, transaction, usuarioId);
     if (situacao === "enviado" && emails) {
       await emails.pedido(TIPOS_EMAIL.EXPEDICAO, pedido, transaction);
       await emails.pedido(TIPOS_EMAIL.RASTREAMENTO, pedido, transaction, envio.codigoRastreamento);
@@ -434,22 +444,33 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
     );
   }
 
+  async function validarOperador(usuario, contexto, administrativo, transaction) {
+    const ator = await Usuario.findByPk(usuario.id, {
+      transaction,
+      lock: transaction.LOCK.NO_KEY_UPDATE,
+    });
+    if (!ator?.ativo || ator.versaoSessao !== usuario.versaoSessao)
+      throw sessaoObrigatoria();
+    if (administrativo && ator.perfil !== "administrador")
+      throw new ErroAplicacao(403, "permissao-insuficiente", "Acesso administrativo necessário.");
+    await validarSessao(contexto, transaction);
+  }
+
+  async function sincronizarRastreamento(id, usuario, contexto, correios) {
+    const codigo = await expedicao.codigoParaSincronizar(id);
+    const rastro = await correios.rastrear(codigo);
+    return banco.transaction(async (transaction) => {
+      await validarOperador(usuario, contexto, true, transaction);
+      const estado = await reservarAlteracao(id, null, transaction);
+      await expedicao.aplicarRastreamento(estado, rastro, transaction);
+      return detalhe(id, null, transaction);
+    });
+  }
+
   async function alterar(id, usuario, contexto, dados, administrativo = false) {
     const usuarioId = administrativo ? null : usuario.id;
     return banco.transaction(async (transaction) => {
-      const ator = await Usuario.findByPk(usuario.id, {
-        transaction,
-        lock: transaction.LOCK.NO_KEY_UPDATE,
-      });
-      if (!ator?.ativo || ator.versaoSessao !== usuario.versaoSessao)
-        throw sessaoObrigatoria();
-      if (administrativo && ator.perfil !== "administrador")
-        throw new ErroAplicacao(
-          403,
-          "permissao-insuficiente",
-          "Acesso administrativo necessário.",
-        );
-      await validarSessao(contexto, transaction);
+      await validarOperador(usuario, contexto, administrativo, transaction);
       const estado = await reservarAlteracao(id, usuarioId, transaction);
       const anterior = estado.pedido.situacao;
       const agora = new Date();
@@ -461,8 +482,8 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
         throw transicaoInvalida();
       if (dados.situacao === anterior) {
         if (
-          dados.rastreamento &&
-          dados.rastreamento !== estado.envio?.codigoRastreamento
+          (dados.rastreamento && dados.rastreamento !== estado.envio?.codigoRastreamento) ||
+          (dados.postadoEm && dados.postadoEm.getTime() !== estado.envio?.postadoEm?.getTime())
         )
           throw transicaoInvalida();
         return detalhe(id, usuarioId, transaction);
@@ -471,7 +492,7 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
         if (!(await liberar(estado, "cancelado", agora, transaction)))
           throw transicaoInvalida();
       } else if (administrativo) {
-        await expedir(estado, dados, agora, transaction);
+        await expedir(estado, dados, agora, transaction, usuario.id);
       } else {
         throw transicaoInvalida();
       }
@@ -518,6 +539,10 @@ function criarServicoPedidos(banco, { reservaMs, validarSessao, emails } = {}) {
     expirar,
     reservarAlteracao,
     liberar,
+    listarExpedicao: expedicao.listar,
+    sincronizarRastreamento,
+    registrarBloqueio: (envio, transaction) =>
+      expedicao.registrar(envio, "bloqueado", new Date(), transaction),
   };
 }
 

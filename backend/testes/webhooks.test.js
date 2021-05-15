@@ -97,6 +97,8 @@ executarIntegracao(
         divergencia: motivo,
         aprovadoEm: null,
       });
+      expect((await p.consultar()).body).toMatchObject({ podeIniciar: false, emRevisaoFinanceira: true });
+      await p.iniciar().expect(409);
       expect(await p.compra.variacao.reload()).toMatchObject({
         estoque: 5,
         reservado: 2,
@@ -308,6 +310,10 @@ executarIntegracao(
       } finally {
         falhar.mockRestore();
       }
+      await loja.modelos.EventoPagamento.update(
+        { tentarApos: new Date(0) },
+        { where: { tipo: "notificacao", aplicadoEm: null } },
+      );
       expect(
         (await loja.pagamentos().reconciliar()).avisos,
       ).toBeGreaterThanOrEqual(1);
@@ -332,7 +338,11 @@ executarIntegracao("Webhook assinado atual", () => {
     }).expect(401);
     await avisoAssinado(loja.app, pagamento.id, { corpoId: "123" }).expect(400);
     expect((await p.registro()).situacao).toBe("pendente");
+    loja.mp.aoConsultar = jest.fn();
     await avisoAssinado(loja.app, pagamento.id).expect(200);
+    expect(loja.mp.aoConsultar).not.toHaveBeenCalled();
+    expect((await p.registro()).situacao).toBe("pendente");
+    expect(await loja.pagamentos().processarAvisos()).toEqual({ avisos: 1, erros: 0 });
     expect((await p.registro()).situacao).toBe("aprovado");
   });
 });
@@ -417,6 +427,7 @@ executarIntegracao("Deduplicação de webhooks já verificados", () => {
     loja.mp.aoConsultar = jest.fn();
     await avisoAssinado(loja.app, remoto.id, { tempo }).expect(200);
     await avisoAssinado(loja.app, remoto.id, { tempo }).expect(200);
+    expect(await loja.pagamentos().processarAvisos()).toEqual({ avisos: 1, erros: 0 });
     expect(loja.mp.aoConsultar).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,23 +11,27 @@ function esperaDoFornecedor(valor) {
 
 function classificarResposta(status, headers) {
   if (status === 202) return { estado: 'aceito' }
-  if (status === 502 || status === 504) return { estado: 'incerto', codigo: 'http-' + status }
   const codigo = 'http-' + status
-  if (status === 429 || (status >= 500 && status <= 599)) {
+  if (status === 429 || status === 503) {
     return { estado: 'temporario', codigo, esperaMs: esperaDoFornecedor(headers?.['retry-after']) }
   }
-  if (status >= 400 && status <= 499 && status !== 408) return { estado: 'falha', codigo }
+  if (status === 408 || (status >= 500 && status <= 599)) return { estado: 'incerto', codigo }
+  if (status >= 400 && status <= 499) return { estado: 'falha', codigo }
   return { estado: 'incerto', codigo: 'resposta-inesperada' }
 }
 
-function criarTransportadorEmail({ modo, chaveApi, remetente, timeout }) {
+function criarTransportadorEmail({ modo, ambiente, chaveApi, remetente, responderPara, destinatariosTeste = [], timeout }) {
   if (modo !== 'sendgrid') return { modo }
   return {
     modo,
     enviar({ id, destinatario, assunto, texto, html }) {
+      if (ambiente === 'homologacao' && !destinatariosTeste.includes(destinatario)) {
+        return Promise.resolve({ estado: 'falha', codigo: 'destinatario-nao-autorizado' })
+      }
       const corpo = JSON.stringify({
         personalizations: [{ to: [{ email: destinatario }], custom_args: { malf_email_id: id } }],
         from: { email: remetente, name: 'MALF' },
+        reply_to: { email: responderPara },
         subject: assunto,
         content: [{ type: 'text/plain', value: texto }, { type: 'text/html', value: html }],
         tracking_settings: { click_tracking: { enable: false, enable_text: false }, open_tracking: { enable: false } },

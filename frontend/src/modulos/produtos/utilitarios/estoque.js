@@ -1,20 +1,20 @@
-import { criarNotificacao } from "@/modulos/notificacoes/utilitarios/notificacao";
+import { criarNotificacao } from '@/modulos/notificacoes/utilitarios/notificacao'
 import {
   buscarProduto,
   buscarVariacao,
   LIMITE_ESTOQUE_BAIXO,
   nivelEstoque,
   somarEstoque,
-} from "./produtos";
+} from './produtos'
 
 export function notificacaoEstoque(
   produto,
   estoqueAnterior,
   variacoesAnteriores = [],
 ) {
-  const nivel = nivelEstoque(produto);
+  const nivel = nivelEstoque(produto)
   if (
-    nivel === "esgotado" &&
+    nivel === 'esgotado' &&
     (!estoqueAnterior ||
       somarEstoque({
         estoque: estoqueAnterior,
@@ -22,16 +22,16 @@ export function notificacaoEstoque(
       }) > 0)
   ) {
     return criarNotificacao(
-      "produto",
+      'produto',
       produto.id,
-      "Produto esgotado",
-      produto.nome + " está sem estoque.",
-    );
+      'Produto esgotado',
+      produto.nome + ' está sem estoque.',
+    )
   }
-  const variacoes = produto.variacoes || [];
+  const variacoes = produto.variacoes || []
   const entradas = variacoes.length
     ? variacoes.map((variacao) => ({
-        rotulo: variacao.cor + " / " + variacao.tamanho,
+        rotulo: variacao.cor + ' / ' + variacao.tamanho,
         quantidade: variacao.estoque,
         anterior: (
           variacoesAnteriores.find((item) => item.id === variacao.id) || {}
@@ -41,48 +41,48 @@ export function notificacaoEstoque(
         rotulo: tamanho,
         quantidade,
         anterior: estoqueAnterior ? estoqueAnterior[tamanho] : undefined,
-      }));
+      }))
   const estoqueBaixo = entradas.filter(
     ({ quantidade, anterior }) =>
       quantidade <= LIMITE_ESTOQUE_BAIXO &&
       (anterior === undefined || anterior > LIMITE_ESTOQUE_BAIXO),
-  );
-  if (nivel === "baixo" && estoqueBaixo.length) {
+  )
+  if (nivel === 'baixo' && estoqueBaixo.length) {
     return criarNotificacao(
-      "produto",
+      'produto',
       produto.id,
-      "Estoque baixo",
+      'Estoque baixo',
       produto.nome +
-        " · " +
-        estoqueBaixo.map(({ rotulo }) => rotulo).join(", "),
-    );
+        ' · ' +
+        estoqueBaixo.map(({ rotulo }) => rotulo).join(', '),
+    )
   }
-  return null;
+  return null
 }
 
 export function alterarEstoque(dadosLoja, itens, direcao) {
-  const alteracoesEstoque = new Map();
-  const alteracoesVariacoes = new Map();
+  const alteracoesEstoque = new Map()
+  const alteracoesVariacoes = new Map()
   for (const item of itens) {
     const produto =
       buscarProduto(dadosLoja.produtos, item.produtoId) ||
-      buscarProduto(dadosLoja.produtosRetirados, item.produtoId);
+      buscarProduto(dadosLoja.produtosRetirados, item.produtoId)
     if (!produto || (direcao < 0 && !produto.ativo)) {
-      throw new Error(item.nome + " não está disponível para venda.");
+      throw new Error(item.nome + ' não está disponível para venda.')
     }
     if (item.variacaoId != null) {
       const variacoes =
-        alteracoesVariacoes.get(produto.id) || produto.variacoes || [];
+        alteracoesVariacoes.get(produto.id) || produto.variacoes || []
       const variacao = buscarVariacao(
         { variacoes },
         item.variacaoId,
         item.tamanho,
-      );
-      if (!variacao && direcao > 0) continue;
+      )
+      if (!variacao && direcao > 0) continue
       if (!variacao || variacao.estoque + item.quantidade * direcao < 0)
         throw new Error(
-          "Estoque insuficiente para a variação de " + item.nome + ".",
-        );
+          'Estoque insuficiente para a variação de ' + item.nome + '.',
+        )
       alteracoesVariacoes.set(
         produto.id,
         variacoes.map((entrada) =>
@@ -93,47 +93,47 @@ export function alterarEstoque(dadosLoja, itens, direcao) {
               }
             : entrada,
         ),
-      );
-      continue;
+      )
+      continue
     }
     if (direcao < 0 && produto.variacoes && produto.variacoes.length)
-      throw new Error("Selecione uma variação disponível.");
-    const estoque = alteracoesEstoque.get(produto.id) || { ...produto.estoque };
-    const quantidade = (estoque[item.tamanho] || 0) + item.quantidade * direcao;
+      throw new Error('Selecione uma variação disponível.')
+    const estoque = alteracoesEstoque.get(produto.id) || { ...produto.estoque }
+    const quantidade = (estoque[item.tamanho] || 0) + item.quantidade * direcao
     if (quantidade < 0)
       throw new Error(
-        "Estoque insuficiente para " +
+        'Estoque insuficiente para ' +
           item.nome +
-          " no tamanho " +
+          ' no tamanho ' +
           item.tamanho +
-          ".",
-      );
-    estoque[item.tamanho] = quantidade;
-    alteracoesEstoque.set(produto.id, estoque);
+          '.',
+      )
+    estoque[item.tamanho] = quantidade
+    alteracoesEstoque.set(produto.id, estoque)
   }
 
-  const notificacoes = [];
+  const notificacoes = []
   const produtos = dadosLoja.produtos.map((produto) => {
     if (
       !alteracoesEstoque.has(produto.id) &&
       !alteracoesVariacoes.has(produto.id)
     )
-      return produto;
+      return produto
     const atualizado = {
       ...produto,
       estoque: alteracoesEstoque.get(produto.id) || produto.estoque,
       variacoes: alteracoesVariacoes.get(produto.id) || produto.variacoes,
-    };
+    }
     if (direcao < 0) {
       const aviso = notificacaoEstoque(
         atualizado,
         produto.estoque,
         produto.variacoes,
-      );
-      if (aviso) notificacoes.push(aviso);
+      )
+      if (aviso) notificacoes.push(aviso)
     }
-    return atualizado;
-  });
+    return atualizado
+  })
   const produtosRetirados = dadosLoja.produtosRetirados.map((produto) =>
     alteracoesEstoque.has(produto.id) || alteracoesVariacoes.has(produto.id)
       ? {
@@ -142,6 +142,6 @@ export function alterarEstoque(dadosLoja, itens, direcao) {
           variacoes: alteracoesVariacoes.get(produto.id) || produto.variacoes,
         }
       : produto,
-  );
-  return { produtos, produtosRetirados, notificacoes };
+  )
+  return { produtos, produtosRetirados, notificacoes }
 }

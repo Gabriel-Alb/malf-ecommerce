@@ -37,7 +37,8 @@ function estadoFinanceiro(remota, motivo) {
     remota.transaction_amount_refunded ??
       (remota.status === "refunded" ? remota.transaction_amount : 0),
   );
-  let situacao = Object.prototype.hasOwnProperty.call(ESTADOS, remota.status)
+  let situacao = typeof remota.status === "string" &&
+    Object.prototype.hasOwnProperty.call(ESTADOS, remota.status)
     ? ESTADOS[remota.status]
     : null;
   if (remota.status === "cancelled" && motivo === "expired")
@@ -45,6 +46,33 @@ function estadoFinanceiro(remota, motivo) {
   if (situacao === "aprovado" && reembolsado > 0)
     situacao = reembolsado === valor ? "estornado" : "estorno-parcial";
   return { valor, reembolsado, situacao };
+}
+
+function composicaoFinanceira(remota) {
+  const taxas = remota.fee_details;
+  let taxasCentavos = null;
+  if (Array.isArray(taxas) && taxas.length > 0) {
+    const valores = taxas.map((taxa) => ({
+      pagador: taxa?.fee_payer,
+      valor: centavos(taxa?.amount),
+    }));
+    if (valores.every(({ pagador, valor }) =>
+      ["collector", "payer"].includes(pagador) && valor !== null
+    )) {
+      const total = valores.reduce(
+        (soma, { pagador, valor }) => soma + (pagador === "collector" ? valor : 0),
+        0,
+      );
+      if (Number.isSafeInteger(total)) taxasCentavos = total;
+    }
+  }
+  return {
+    brutoCentavos: centavos(remota.transaction_amount),
+    descontoCentavos: centavos(remota.coupon_amount),
+    freteCentavos: centavos(remota.shipping_amount),
+    taxasCentavos,
+    liquidoCentavos: centavos(remota.transaction_details?.net_received_amount),
+  };
 }
 
 function foraDeOrdem(anterior, atual) {
@@ -61,4 +89,4 @@ function foraDeOrdem(anterior, atual) {
   );
 }
 
-module.exports = { estadoFinanceiro, foraDeOrdem, ESTADOS_COM_RECEBIMENTO };
+module.exports = { estadoFinanceiro, composicaoFinanceira, foraDeOrdem, ESTADOS_COM_RECEBIMENTO };

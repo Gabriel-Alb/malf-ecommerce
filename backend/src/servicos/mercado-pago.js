@@ -3,6 +3,7 @@ const ErroAplicacao = require("../utilitarios/erros");
 
 const PROVEDOR = "mercado_pago";
 const API = "https://api.mercadopago.com";
+const IDENTIDADE = "https://api.mercadolibre.com/users/me";
 const HOSTS_CHECKOUT = new Set([
   "www.mercadopago.com.br",
   "sandbox.mercadopago.com.br",
@@ -115,9 +116,9 @@ function requisitar(url, { metodo, token, timeout, corpo }) {
 }
 
 function criarMercadoPago(configuracao, transporte) {
-  async function enviar(metodo, caminho, corpo) {
+  async function enviar(metodo, url, corpo) {
     try {
-      return await (transporte || requisitar)(new URL(caminho, API), {
+      return await (transporte || requisitar)(new URL(url, API), {
         metodo,
         corpo,
         timeout: configuracao.timeout,
@@ -129,26 +130,55 @@ function criarMercadoPago(configuracao, transporte) {
     }
   }
 
+  let verificacao;
+  let validoAte = 0;
+  async function verificarConta() {
+    if (!configuracao.comercial || validoAte > Date.now()) return;
+    if (!verificacao) {
+      verificacao = (async () => {
+        const conta = await enviar("GET", IDENTIDADE);
+        if (
+          idNumerico(conta?.id) !== configuracao.conta ||
+          conta.site_id !== "MLB" ||
+          !Array.isArray(conta.tags) ||
+          conta.tags.includes("test_user") !== (configuracao.ambiente === "homologacao")
+        )
+          throw indisponivel();
+        validoAte = Date.now() + 5 * 60 * 1000;
+      })().finally(() => {
+        verificacao = null;
+      });
+    }
+    await verificacao;
+  }
+
+  async function enviarPagamento(metodo, caminho, corpo) {
+    await verificarConta();
+    return enviar(metodo, caminho, corpo);
+  }
+
   function buscar(caminho, referencia, limite, deslocamento = 0) {
     const consulta = new URLSearchParams({
+      ...(caminho === "/v1/payments/search" ? { sort: "id", criteria: "asc" } : {}),
       external_reference: referencia,
       limit: limite,
       offset: deslocamento,
     });
-    return enviar("GET", caminho + "?" + consulta);
+    return enviarPagamento("GET", caminho + "?" + consulta);
   }
 
   return {
-    criarPreferencia: (dados) => enviar("POST", "/checkout/preferences", dados),
+    verificarConta,
+    criarPreferencia: (dados) => enviarPagamento("POST", "/checkout/preferences", dados),
     consultarPreferencia: (id) =>
-      enviar("GET", "/checkout/preferences/" + encodeURIComponent(id)),
+      enviarPagamento("GET", "/checkout/preferences/" + encodeURIComponent(id)),
     buscarPreferencias: (ref) => buscar("/checkout/preferences/search", ref, 2),
     consultarPagamento: (id) =>
-      enviar("GET", "/v1/payments/" + encodeURIComponent(id)),
+      enviarPagamento("GET", "/v1/payments/" + encodeURIComponent(id)),
     buscarPagamentos: (ref, limite, deslocamento) =>
       buscar("/v1/payments/search", ref, limite, deslocamento),
     consultarOrdem: (id) =>
-      enviar("GET", "/merchant_orders/" + encodeURIComponent(id)),
+      enviarPagamento("GET", "/merchant_orders/" + encodeURIComponent(id)),
   };
 }
 

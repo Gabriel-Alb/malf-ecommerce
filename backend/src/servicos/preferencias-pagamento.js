@@ -58,12 +58,12 @@ function itensPreferencia(pedido, itens) {
   return linhas;
 }
 
-function enderecoDaPreferencia(valor, id) {
+function enderecoDaPreferencia(valor, id, comercial) {
   const endereco = enderecoCheckout(valor);
   if (!endereco || !idPreferencia(id)) return null;
   const url = new URL(endereco);
   const ids = url.searchParams.getAll("pref_id");
-  return url.hostname.startsWith("sandbox.") &&
+  return url.hostname.startsWith(comercial ? "www." : "sandbox.") &&
     ids.length === 1 &&
     ids[0] === id
     ? endereco
@@ -77,6 +77,7 @@ function criarServicoPreferencias({
   mercadoPago,
   itensDoPedido,
   auditar,
+  contexto,
 }) {
   const config = ambiente.pagamento || {};
 
@@ -95,7 +96,8 @@ function criarServicoPreferencias({
       "prepaid_card",
       "account_money",
     ];
-    if (!config.pix) tipos.push("bank_transfer");
+    const { pix, parcelas } = pagamento.contextoProvedor || config;
+    if (!pix) tipos.push("bank_transfer");
     const vence = pagamento.preferenciaExpiraEm.toISOString();
     return {
       external_reference: pagamento.referenciaExterna,
@@ -104,20 +106,25 @@ function criarServicoPreferencias({
       expires: true,
       expiration_date_from: pedido.criadoEm.toISOString(),
       expiration_date_to: vence,
-      ...(config.pix ? { date_of_expiration: vence } : {}),
+      ...(pix ? { date_of_expiration: vence } : {}),
+      ...(config.comercial ? { auto_return: "approved" } : {}),
       ...(config.protocolo === "ipn" && config.notificacao
         ? { notification_url: config.notificacao }
         : {}),
       payment_methods: {
         excluded_payment_types: tipos.map((id) => ({ id })),
-        installments: config.parcelas || 1,
+        installments: parcelas || 1,
       },
     };
   }
 
   function conferirPreferencia(remota, dados) {
     const id = idPreferencia(remota?.id);
-    const endereco = enderecoDaPreferencia(remota?.sandbox_init_point, id);
+    const endereco = enderecoDaPreferencia(
+      config.comercial ? remota?.init_point : remota?.sandbox_init_point,
+      id,
+      config.comercial,
+    );
     const refletidos = Array.isArray(remota?.items)
       ? new Map(remota.items.map((item) => [item?.id, item]))
       : new Map();
@@ -132,7 +139,14 @@ function criarServicoPreferencias({
           centavos(refletido.unit_price) === centavos(item.unit_price)
         );
       });
+    const metodos = remota?.payment_methods;
+    const tipos = Array.isArray(metodos?.excluded_payment_types)
+      ? new Set(metodos.excluded_payment_types.map((tipo) => tipo?.id))
+      : new Set();
     if (
+      (config.comercial &&
+        (metodos?.installments !== dados.payment_methods.installments ||
+          dados.payment_methods.excluded_payment_types.some(({ id }) => !tipos.has(id)))) ||
       !endereco ||
       remota.expires !== true ||
       remota.external_reference !== dados.external_reference ||
@@ -161,13 +175,18 @@ function criarServicoPreferencias({
         throw indisponivel();
       if (
         pagamento.enderecoPagamento !== endereco ||
-        !pagamento.preferenciaId
+        !pagamento.preferenciaId ||
+        !pagamento.contextoProvedor
       ) {
         const acao = pagamento.preferenciaId
           ? "preferencia-endereco-recuperado"
           : "preferencia-vinculada";
         await pagamento.update(
-          { preferenciaId: id, enderecoPagamento: endereco },
+          {
+            preferenciaId: id,
+            enderecoPagamento: endereco,
+            contextoProvedor: pagamento.contextoProvedor || contexto,
+          },
           { transaction },
         );
         await auditar(pedido, acao, { preferenciaId: id }, transaction);
@@ -178,9 +197,11 @@ function criarServicoPreferencias({
   async function recuperarPreferencia(pedido, pagamento, preferenciaId) {
     if (pagamento.divergencia === "preferencias-duplicadas") return null;
     if (
+      pagamento.contextoProvedor &&
       enderecoDaPreferencia(
         pagamento.enderecoPagamento,
         pagamento.preferenciaId,
+        config.comercial,
       )
     )
       return pagamento.preferenciaId;
@@ -190,11 +211,15 @@ function criarServicoPreferencias({
         pagamento.referenciaExterna,
       );
       const elementos = busca?.elements;
-      if (!Array.isArray(elementos)) throw indisponivel();
+      const total = busca?.total ?? busca?.paging?.total;
       if (
-        elementos.length > 1 ||
-        Number(busca.total ?? busca.paging?.total) > 1
-      ) {
+        !Array.isArray(elementos) ||
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        elementos.length !== Math.min(2, total)
+      )
+        throw indisponivel();
+      if (total > 1) {
         await banco.transaction(async (transaction) => {
           const estado = await pedidos.reservarAlteracao(
             pedido.id,
@@ -257,6 +282,7 @@ function criarServicoPreferencias({
             provedor: null,
             referenciaExterna: null,
             preferenciaExpiraEm: null,
+            contextoProvedor: null,
           },
           { transaction },
         );

@@ -24,6 +24,12 @@ function registrarPagamentos(api, pagamentos, limitar) {
     limitar("pagamentos"),
     executar(pagamentos.reconciliar),
   );
+  api.get("/administracao/financeiro", executar(pagamentos.listarFinanceiro));
+  api.post(
+    "/administracao/pedidos/:id/pagamento/reconciliacao",
+    limitar("pagamentos"),
+    executar(pagamentos.reconciliarAdministrativamente),
+  );
   api.post(
     "/administracao/pedidos/:id/pagamento/solicitacao-estorno",
     limitar("pagamentos"),

@@ -131,6 +131,13 @@ function criarAplicacao({
       express.json({ limit: "8kb", inflate: false }),
     );
   api.use(configurarSessao(ambiente, armazenamentoSessao));
+  api.use((requisicao, resposta, seguir) =>
+    seguir(requisicao.session ? undefined : new ErroAplicacao(
+      503,
+      "sessao-indisponivel",
+      "A sessão está temporariamente indisponível.",
+    )),
+  );
   const servico = modelos && criarServicoAutenticacao(banco, modelos, emails);
 
   api.use(
@@ -254,6 +261,7 @@ function criarAplicacao({
       pedidos,
       contexto,
       pagamentos.podeSolicitarEstorno,
+      correios,
     );
     const checkout = criarControladorCheckout(
       criarServicoCheckout(banco, carrinhos, cupons, fretes, pedidos),

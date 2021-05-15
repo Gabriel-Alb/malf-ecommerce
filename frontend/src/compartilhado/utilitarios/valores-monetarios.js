@@ -1,5 +1,5 @@
 export function converterParaCentavos(preco) {
-  return Math.round(preco * 100);
+  return Math.round(preco * 100)
 }
 
 export function calcularSubtotalCentavos(itens) {
@@ -7,9 +7,9 @@ export function calcularSubtotalCentavos(itens) {
     (total, { preco, quantidade }) =>
       total + converterParaCentavos(preco) * quantidade,
     0,
-  );
+  )
 }
 
 export function calcularTotalPedido(subtotal, precoFrete = 0) {
-  return (subtotal + converterParaCentavos(precoFrete)) / 100;
+  return (subtotal + converterParaCentavos(precoFrete)) / 100
 }
