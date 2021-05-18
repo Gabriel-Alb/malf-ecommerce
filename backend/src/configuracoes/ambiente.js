@@ -1,6 +1,7 @@
 const caminho = require("path");
 const dotenv = require("dotenv");
 const { normalizarEmail } = require("../validacoes/autenticacao");
+const configurarSocial = require("./autenticacao-social");
 
 dotenv.config({ path: caminho.resolve(__dirname, "../../.env") });
 
@@ -238,6 +239,11 @@ function lerAmbiente(fonte = process.env) {
       fonte.DIRETORIO_IMAGENS &&
       caminho.resolve(__dirname, "../../..", fonte.DIRETORIO_IMAGENS),
     proxyLocal: fonte.PROXY_LOCAL === "true",
+    social: configurarSocial(fonte, urlFrontend, urlBackend),
+    posVenda: {
+      diasTrocaComercial: inteiro(fonte.POS_VENDA_TROCA_COMERCIAL_DIAS, 0,
+        "POS_VENDA_TROCA_COMERCIAL_DIAS", 0, 365),
+    },
     reservaMs:
       inteiro(
         fonte.PEDIDO_RESERVA_SEGUNDOS,
