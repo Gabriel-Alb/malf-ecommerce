@@ -141,6 +141,15 @@ export function criarModuloAutenticacao(servico) {
       iniciarSocial(contexto, provedor) {
         return servico.iniciarSocial(provedor)
       },
+      provedoresSociais() {
+        return servico.provedoresSociais ? servico.provedoresSociais() : []
+      },
+      identidadesSociais() {
+        return servico.identidadesSociais()
+      },
+      vincularSocial(contexto, dados) {
+        return servico.vincularSocial(dados)
+      },
     },
   }
 }
