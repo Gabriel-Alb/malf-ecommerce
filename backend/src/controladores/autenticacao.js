@@ -36,6 +36,22 @@ function socialIndisponivel(urlFrontend) {
   };
 }
 
+async function estabelecerSessao(requisicao, usuario, segredo) {
+  const { usuarioId, origemCarrinho } = requisicao.session;
+  const origem = usuarioId
+    ? usuarioId === usuario.id ? origemCarrinho : null
+    : identificarNavegador(segredo, requisicao.sessionID);
+  await new Promise((resolver, rejeitar) => {
+    requisicao.session.regenerate((erro) => erro ? rejeitar(erro) : resolver());
+  });
+  if (origem) requisicao.session.origemCarrinho = origem;
+  requisicao.session.usuarioId = usuario.id;
+  requisicao.session.versaoSessao = usuario.versaoSessao;
+  await new Promise((resolver, rejeitar) => {
+    requisicao.session.save((erro) => erro ? rejeitar(erro) : resolver());
+  });
+}
+
 function criarControladorAutenticacao(servico, segredo) {
   return {
     async cadastrar(requisicao, resposta) {
@@ -43,24 +59,10 @@ function criarControladorAutenticacao(servico, segredo) {
       resposta.status(201).json({});
     },
 
-    async entrar(requisicao, resposta, seguir) {
+    async entrar(requisicao, resposta) {
       const usuario = await servico.entrar(requisicao.body);
-      const { usuarioId, origemCarrinho } = requisicao.session;
-      const origem = usuarioId
-        ? usuarioId === usuario.id
-          ? origemCarrinho
-          : null
-        : identificarNavegador(segredo, requisicao.sessionID);
-      requisicao.session.regenerate((erro) => {
-        if (erro) return seguir(erro);
-        if (origem) requisicao.session.origemCarrinho = origem;
-        requisicao.session.usuarioId = usuario.id;
-        requisicao.session.versaoSessao = usuario.versaoSessao;
-        requisicao.session.save((falha) => {
-          if (falha) return seguir(falha);
-          return resposta.json({ sessao: perfilPublico(usuario) });
-        });
-      });
+      await estabelecerSessao(requisicao, usuario, segredo);
+      return resposta.json({ sessao: perfilPublico(usuario) });
     },
 
     sair(requisicao, resposta, seguir) {
@@ -100,5 +102,6 @@ module.exports = {
   obterCsrf,
   obterSessao,
   socialIndisponivel,
+  estabelecerSessao,
   criarControladorAutenticacao,
 };

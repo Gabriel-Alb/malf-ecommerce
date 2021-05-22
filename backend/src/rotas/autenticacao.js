@@ -1,11 +1,12 @@
 const { Router } = require("express");
 const autenticacao = require("../controladores/autenticacao");
 const { executar } = require("../intermediarios/erros");
+const { exigirUsuario } = require("../intermediarios/autenticacao");
 
 function criarRotasAutenticacao({
-  urlFrontend,
   segredo,
   servico,
+  social,
   consultarUsuario,
   limitar,
 }) {
@@ -20,14 +21,17 @@ function criarRotasAutenticacao({
   }
   rotas.get("/csrf", autenticacao.obterCsrf);
   rotas.get("/sessao", consultarUsuario, autenticacao.obterSessao);
-  const indisponivel = autenticacao.socialIndisponivel(urlFrontend);
-  rotas.get(
-    ["/google/inicio", "/google/retorno", "/apple/inicio"],
-    indisponivel,
-  );
+  const limitarSocial = servico ? limitar("social") : (req, res, seguir) => seguir();
+  rotas.get("/provedores", social.provedores);
+  rotas.get("/:provedor(google|apple)/inicio", limitarSocial, executar(social.inicio));
+  rotas.get("/google/retorno", limitarSocial, executar(social.google));
+  rotas.get("/apple/conclusao", limitarSocial, executar(social.apple));
   if (!servico) return rotas;
 
   const controle = autenticacao.criarControladorAutenticacao(servico, segredo);
+  rotas.get("/identidades", consultarUsuario, exigirUsuario, executar(social.vinculos));
+  rotas.post("/:provedor(google|apple)/vinculo", consultarUsuario, exigirUsuario,
+    limitar("social-vinculo"), executar(social.vinculo));
   rotas.post("/cadastro", limitar("cadastro"), executar(controle.cadastrar));
   rotas.post("/entrar", limitar("entrar"), executar(controle.entrar));
   rotas.post("/sair", controle.sair);
