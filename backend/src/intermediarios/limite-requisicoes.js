@@ -13,6 +13,8 @@ const LIMITES = {
   verificacao: [25],
   reenviar: [25, 4],
   senha: [30, 6],
+  social: [120],
+  "social-vinculo": [30, 6],
   carrinho: [360, 180],
   cupom: [90, 35],
   cep: [60],

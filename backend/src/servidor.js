@@ -82,6 +82,9 @@ async function iniciar() {
       banco.query(
         "DELETE FROM limites_autenticacao WHERE expira_em <= CURRENT_TIMESTAMP",
       ),
+      banco.query(
+        "DELETE FROM transacoes_sociais WHERE expira_em <= CURRENT_TIMESTAMP",
+      ),
     ]).catch(() =>
       console.error("Falha ao limpar sessões ou contadores expirados."),
     );

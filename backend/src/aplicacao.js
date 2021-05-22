@@ -15,7 +15,7 @@ const {
   tratarErro,
   executar,
 } = require("./intermediarios/erros");
-const { socialIndisponivel } = require("./controladores/autenticacao");
+const criarControladorSocial = require("./controladores/autenticacao-social");
 const criarRotasAutenticacao = require("./rotas/autenticacao");
 const criarRotasUsuarios = require("./rotas/usuarios");
 const criarRotasAdministracao = require("./rotas/administracao");
@@ -25,6 +25,7 @@ const criarServicoProdutos = require("./servicos/produtos");
 const { criarServicoImagens } = require("./servicos/imagens");
 const ErroAplicacao = require("./utilitarios/erros");
 const { criarServicoAutenticacao } = require("./servicos/autenticacao");
+const criarServicoSocial = require("./servicos/autenticacao-social");
 const { criarServicoEmails } = require("./servicos/notificacoes-email");
 const definirModelos = require("./modelos/indice");
 const criarRotasCarrinho = require("./rotas/carrinho");
@@ -50,6 +51,8 @@ const criarControladorCheckout = require("./controladores/checkout");
 const criarControladorPedidos = require("./controladores/pedidos");
 const criarRotasCheckout = require("./rotas/checkout");
 const criarRotasPedidos = require("./rotas/pedidos");
+const criarRotasPosVenda = require("./rotas/pos-venda");
+const criarServicoPosVenda = require("./servicos/pos-venda");
 
 const { criarServicoPagamentos } = require("./servicos/pagamentos");
 const criarControladorPagamentos = require("./controladores/pagamentos");
@@ -66,6 +69,7 @@ function criarAplicacao({
   transporteCorreios,
   consultaCep,
   transporteMercadoPago,
+  transporteSocial,
 }) {
   const aplicacao = express();
   const origens = new Set([ambiente.urlFrontend, ambiente.urlBackend]);
@@ -96,11 +100,6 @@ function criarAplicacao({
     resposta.set("Cache-Control", "no-store");
     seguir();
   });
-  // O retorno form_post permanece inerte enquanto o provedor está desativado.
-  api.post(
-    "/autenticacao/apple/retorno",
-    socialIndisponivel(ambiente.urlFrontend),
-  );
   const modelos =
     banco && (banco.models.Usuario ? banco.models : definirModelos(banco));
   const carregarUsuario = modelos
@@ -111,6 +110,15 @@ function criarAplicacao({
   const cupons = modelos && criarServicoCupons(banco);
   const carrinhos = modelos && criarServicoCarrinho(banco, cupons);
   const emails = modelos && criarServicoEmails(banco, ambiente, transporteEmail);
+  const servico = modelos && criarServicoAutenticacao(banco, modelos, emails);
+  const social = criarControladorSocial(servico && criarServicoSocial(
+    banco, ambiente, servico, transporteSocial,
+  ), ambiente);
+  // O form_post é externo. A conclusão posterior exige a sessão local e consome o desafio.
+  api.post("/autenticacao/apple/retorno",
+    servico ? limitar("social") : (req, res, seguir) => seguir(),
+    express.urlencoded({ extended: false, limit: "12kb", parameterLimit: 8, inflate: false }),
+    executar(social.prepararApple));
   const pedidos =
     modelos &&
     criarServicoPedidos(banco, {
@@ -138,8 +146,6 @@ function criarAplicacao({
       "A sessão está temporariamente indisponível.",
     )),
   );
-  const servico = modelos && criarServicoAutenticacao(banco, modelos, emails);
-
   api.use(
     ["/usuarios", "/autenticacao/sair", "/autenticacao/verificacao/reenviar"],
     carregarUsuario,
@@ -152,7 +158,7 @@ function criarAplicacao({
     exigirAdministrador,
   );
   api.use("/carrinho", carregarUsuario);
-  api.use(["/checkout", "/pedidos"], carregarUsuario, exigirUsuario);
+  api.use(["/checkout", "/pedidos", "/pos-venda"], carregarUsuario, exigirUsuario);
   api.post("/carrinho/sincronizacao", exigirUsuario);
   api.use(protegerCsrf(origens));
   const jsonPadrao = express.json({ limit: "100kb", inflate: false });
@@ -172,9 +178,9 @@ function criarAplicacao({
   api.use(
     "/autenticacao",
     criarRotasAutenticacao({
-      urlFrontend: ambiente.urlFrontend,
       segredo: ambiente.segredo,
       servico,
+      social,
       consultarUsuario: carregarUsuario,
       limitar,
     }),
@@ -272,6 +278,10 @@ function criarAplicacao({
       "/pedidos",
       criarRotasPedidos(controladorPedidos, checkout, limitar),
     );
+    api.use(criarRotasPosVenda({
+      servico: criarServicoPosVenda(banco, { financeiro: pagamentos, emails, correios, politica: ambiente.posVenda }),
+      limitar,
+    }));
     registrarPagamentos(api, controladorPagamentos, limitar);
     api.use(
       "/administracao",
