@@ -25,7 +25,7 @@
             e-mail</button>
           <router-link :to="{ name: 'verificar-email' }" class="link-textual">Informar código</router-link>
         </div>
-        <form class="mt-6 max-w-sm space-y-3" @submit.prevent="alterarSenha">
+        <form v-if="!soAcessoSocial" class="mt-6 max-w-sm space-y-3" @submit.prevent="alterarSenha">
           <h3 class="text-base font-medium">Alterar senha</h3>
           <label class="block text-sm">Senha atual
             <input v-model="senhas.senhaAtual" type="password" autocomplete="current-password" required
@@ -41,6 +41,8 @@
           </label>
           <button type="submit" class="botao botao--compacto" :disabled="enviando">Alterar senha</button>
         </form>
+        <ContasVinculadas v-if="!simulacao && perfil.perfil === 'cliente'" :key="perfil.id"
+          @carregadas="soAcessoSocial = $event.vinculados.length > 0 && !$event.podeVincular" />
         <p v-if="avisoSessao" class="mt-4" role="status">
           {{ avisoSessao }}
           <button type="button" class="link-textual" :disabled="enviando" @click="sincronizar">Sincronizar
@@ -50,7 +52,12 @@
       <div>
         <EnderecosConta :nome="perfil.nome" />
         <section class="mt-8">
-          <h2 class="mb-3 text-lg font-medium">Meus pedidos</h2>
+          <div class="mb-3 flex flex-wrap items-center gap-3 justify-between">
+            <h2 class="text-lg font-medium">Meus pedidos</h2>
+            <router-link v-if="!simulacao" :to="{ name: 'meu-pos-venda' }" class="link-textual text-sm">
+              Trocas e devoluções
+            </router-link>
+          </div>
           <p v-if="carregandoPedidos" class="text-sm" role="status">Carregando pedidos…</p>
           <p v-if="erroPedidos" class="text-sm" role="alert">{{ erroPedidos }}
             <button type="button" class="link-textual" @click="carregarPedidos(paginaPedidos)">Tentar novamente</button>
@@ -108,6 +115,7 @@
 </template>
 
 <script>
+import ContasVinculadas from '@/modulos/autenticacao/componentes/ContasVinculadas.vue'
 import EnderecosConta from '@/modulos/enderecos/componentes/EnderecosConta.vue'
 import IndicadorSituacao from '@/modulos/pedidos/componentes/IndicadorSituacao.vue'
 import { formatarPreco, formatarDataAdministrativa } from '@/compartilhado/utilitarios/formatacao'
@@ -115,11 +123,12 @@ import { enderecoPagamentoSeguro } from '@/compartilhado/utilitarios/endereco-se
 
 export default {
   name: 'TelaConta',
-  components: { IndicadorSituacao, EnderecosConta },
+  components: { IndicadorSituacao, EnderecosConta, ContasVinculadas },
   data() {
     return {
       nome: '', carregando: false, erro: '', mensagem: '', erroPedidos: '', enviando: false, acompanhamento: null,
       carregandoPedidos: false, paginaPedidos: 1, totalPedidos: 0,
+      soAcessoSocial: false,
       senhas: { senhaAtual: '', senha: '', confirmacaoSenha: '' },
     }
   },

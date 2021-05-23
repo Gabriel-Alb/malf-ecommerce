@@ -5,7 +5,7 @@
       <p v-if="$store.state.simulacao" class="mt-3 text-sm texto-suave">Demonstração. Contas criadas aqui duram enquanto
         esta aba estiver aberta.</p>
       <form class="mt-6 space-y-4" @submit.prevent="enviar">
-        <fieldset :disabled="enviando" class="m-0 space-y-4 border-0 p-0">
+        <fieldset :disabled="enviando || provedorPendente" class="m-0 space-y-4 border-0 p-0">
           <div v-for="campo in operacao.campos" :key="campo.id">
             <label :for="'conta-' + campo.id" class="block text-sm font-medium">{{ campo.rotulo }}</label>
             <input :id="'conta-' + campo.id" v-model="valores[campo.id]" :type="campo.tipo || 'text'"
@@ -15,7 +15,7 @@
         </fieldset>
         <p v-if="mensagem" role="status">{{ mensagem }}</p>
         <p v-if="erro" class="text-sm text-red-800" role="alert">{{ erro }}</p>
-        <button type="submit" class="botao" :disabled="enviando || Boolean(mensagem)">{{ enviando ? 'Enviando…' :
+        <button type="submit" class="botao" :disabled="enviando || provedorPendente || Boolean(mensagem)">{{ enviando ? 'Enviando…' :
           operacao.acao }}</button>
         <router-link :to="{ name: 'entrar' }" class="link-textual ml-3">Ir para entrada</router-link>
         <router-link v-if="$store.state.simulacao && mensagem && $route.name === 'recuperar-senha'"
@@ -23,11 +23,14 @@
         <router-link v-if="$store.state.simulacao && mensagem && $route.name === 'cadastro'"
           :to="{ name: 'verificar-email' }" class="link-textual ml-3">Verificar na demonstração</router-link>
       </form>
+      <BotoesAcessoSocial v-if="$route.name === 'cadastro'" :desabilitado="enviando" @pendente="provedorPendente = $event" />
     </div>
   </section>
 </template>
 
 <script>
+import BotoesAcessoSocial from '@/modulos/autenticacao/componentes/BotoesAcessoSocial.vue'
+
 const NOME = { id: 'nome', rotulo: 'Nome', autocompletar: 'name', maximo: 100 }
 const EMAIL = { id: 'email', rotulo: 'E-mail', tipo: 'email', autocompletar: 'email', maximo: 254 }
 const SENHA = { id: 'senha', rotulo: 'Nova senha', tipo: 'password', autocompletar: 'new-password', minimo: 8, maximo: 128 }
@@ -42,7 +45,8 @@ const OPERACOES = {
 
 export default {
   name: 'TelaOperacaoConta',
-  data() { return { valores: {}, enviando: false, erro: '', mensagem: '', revisao: 0 } },
+  components: { BotoesAcessoSocial },
+  data() { return { valores: {}, enviando: false, erro: '', mensagem: '', revisao: 0, provedorPendente: false } },
   computed: {
     operacao() { return OPERACOES[this.$route.name] },
   },
@@ -56,6 +60,7 @@ export default {
           this.erro = ''
           this.mensagem = ''
           this.enviando = false
+          this.provedorPendente = false
         }
         if (typeof rota.query.codigo === 'string' && this.operacao.campos.includes(CODIGO)) {
           this.valores.codigo = rota.query.codigo
@@ -66,7 +71,7 @@ export default {
   },
   methods: {
     async enviar() {
-      if (this.enviando || this.mensagem) return
+      if (this.enviando || this.mensagem || this.provedorPendente) return
       const revisao = this.revisao
       this.enviando = true
       this.erro = ''
