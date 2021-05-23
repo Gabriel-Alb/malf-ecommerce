@@ -17,7 +17,10 @@ export function destinoAposEntrar(roteador, sessao, destino) {
     sessao &&
     typeof destino === 'string' &&
     /^\/(conta|carrinho|finalizar-compra|checkout)(?:[/?#]|$)/.test(destino) &&
-    ['conta', 'carrinho', 'finalizacao', 'meu-pedido'].includes(
+    [
+      'conta', 'carrinho', 'finalizacao', 'meu-pedido', 'meu-pos-venda',
+      'pedidos-elegiveis-pos-venda', 'minha-solicitacao-pos-venda', 'nova-solicitacao-pos-venda',
+    ].includes(
       roteador.resolve(destino).route.name,
     )
   )

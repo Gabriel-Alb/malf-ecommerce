@@ -3,6 +3,9 @@ import TelaInicio from '@/modulos/inicio/telas/TelaInicio.vue'
 const carregarFormularioConta = () =>
   import('@/modulos/autenticacao/telas/TelaOperacaoConta.vue')
 
+const carregarListaPosVenda = () =>
+  import('@/modulos/pos-venda/telas/TelaListaPosVenda.vue')
+
 export default [
   {
     path: '/cadastro',
@@ -46,6 +49,33 @@ export default [
     name: 'meu-pedido',
     meta: { sessao: true, titulo: 'Pedido — MALF' },
     component: () => import('@/modulos/pedidos/telas/TelaMeuPedido.vue'),
+  },
+  {
+    path: '/conta/pedidos/:id/troca-devolucao',
+    name: 'nova-solicitacao-pos-venda',
+    props: true,
+    meta: { sessao: true, titulo: 'Solicitar troca ou devolução — MALF' },
+    component: () => import('@/modulos/pos-venda/telas/TelaSolicitarPosVenda.vue'),
+  },
+  {
+    path: '/conta/pos-venda',
+    name: 'meu-pos-venda',
+    meta: { sessao: true, titulo: 'Trocas e devoluções — MALF' },
+    component: carregarListaPosVenda,
+  },
+  {
+    path: '/conta/pos-venda/pedidos',
+    name: 'pedidos-elegiveis-pos-venda',
+    props: { elegiveis: true },
+    meta: { sessao: true, titulo: 'Pedidos elegíveis — MALF' },
+    component: carregarListaPosVenda,
+  },
+  {
+    path: '/conta/pos-venda/:id',
+    name: 'minha-solicitacao-pos-venda',
+    props: true,
+    meta: { sessao: true, titulo: 'Solicitação de pós-venda — MALF' },
+    component: () => import('@/modulos/pos-venda/telas/TelaDetalhePosVenda.vue'),
   },
   {
     path: '/',
