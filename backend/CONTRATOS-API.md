@@ -64,11 +64,16 @@ O servidor gera códigos imprevisíveis, de uso único e com prazo, limita tenta
 
 ### Google e Apple
 
-O navegador navega para `GET /autenticacao/{provedor}/inicio`, com `google` ou `apple`. O servidor gera e vincula `state` e `nonce`, escolhe os escopos mínimos e redireciona para o provedor. Registre URIs HTTPS exatas no provedor. O retorno oficial chega ao servidor em `GET /autenticacao/google/retorno` por autorização OAuth 2.0/OIDC de aplicação web, ou em `POST /autenticacao/apple/retorno` com `response_mode=form_post` quando há escopos pessoais.
+| Método e caminho | Contrato |
+| --- | --- |
+| `GET /autenticacao/provedores` | `{ provedores: ["google", "apple"] }` com os provedores ativos. |
+| `GET /autenticacao/:provedor/inicio` | Inicia o login ou cadastro no navegador e responde 303 para o provedor. |
+| `GET /autenticacao/google/retorno` | Callback OAuth com `state` e `code` ou erro do provedor. |
+| `POST /autenticacao/apple/retorno` | Callback `application/x-www-form-urlencoded`. Emite 303 para `GET /autenticacao/apple/conclusao`, que exige o cookie de sessão original para consumir o ticket. |
+| `GET /autenticacao/identidades` | Para sessão autenticada, retorna `{ vinculados, podeVincular }`. |
+| `POST /autenticacao/:provedor/vinculo` | Exige sessão, CSRF e `{ senha }`. Retorna `{ endereco }` para a autorização do provedor. |
 
-No retorno o servidor valida `state`, `nonce`, assinatura, emissor, audiência, validade e sujeito, troca o código e emite a sessão da MALF. Use PKCE onde o provedor e o fluxo permitirem. O retorno Apple via POST exige que a correlação do fluxo funcione com as regras de cookies entre sites, por exemplo um cookie temporário próprio para a transação OAuth. Para vincular contas, use `iss` e `sub` e verifique posse da conta segundo uma política explícita. Rejeite reutilização de códigos e de `state`. Redirecione por `303` para a origem de front-end fixa em `/#/autenticacao/retorno` ou `/#/autenticacao/retorno?erro=autenticacao`. O front-end consulta a sessão e sincroniza o carrinho. O redirecionamento final é validado contra as rotas conhecidas.
-
-Referências de fluxo. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Google OAuth 2.0 para aplicações web](https://developers.google.com/identity/protocols/oauth2/web-server) · [Apple Sign in with Apple](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.)
+O retorno final responde 303 para `/#/autenticacao/retorno` na origem configurada. A consulta `vinculada=1` indica sucesso do vínculo. A consulta `erro` representa `autenticacao`, `cancelada`, `indisponivel` ou `vinculo`. A loja restaura a sessão, sincroniza o carrinho e valida o destino interno. Os demais contratos de sessão e logout são os convencionais. [Configuração e segurança do OAuth](documentacao/AUTENTICACAO-SOCIAL.md)
 
 ## Catálogo, carrinho e fretes
 
@@ -134,6 +139,25 @@ A confirmação exige uma chave de 16 a 128 caracteres ASCII alfanuméricos ou `
 A preferência usa os valores históricos e o prazo da reserva. `404` indica pedido inexistente ou de outro titular. `422` indica campos adicionais no início ou na reconciliação. `409 pagamento-nao-permitido` indica pedido ou reserva inelegível. `409 preferencia-em-reconciliacao` indica que o resultado de criação está sendo conferido. `503` cobre configuração e respostas externas indisponíveis. Transições administrativas incompatíveis retornam `409 transicao-invalida`.
 
 O estado de pagamento do titular pode incluir `preferenciaEmConferencia`, `preferenciaEmAnalise` ou `emRevisaoFinanceira` quando houver uma recuperação em andamento, múltiplas preferências ou uma exceção financeira. O estado financeiro pode ser `pendente`, `em-analise`, `aprovado`, `recusado`, `cancelado`, `expirado`, `estornado`, `estorno-parcial` ou `contestado`. A navegação usa uma URL hospedada pelo Mercado Pago. A demonstração continua independente, com cartão simulado e PIX e boleto sem emissão. O [procedimento do Mercado Pago](documentacao/INTEGRACOES.md#pagamentos) descreve homologação e configuração.
+
+## Trocas e devoluções
+
+As rotas usam o prefixo `/api/v1`. As rotas de cliente exigem sessão e titularidade. As administrativas exigem perfil administrador. Reembolso exige também a autorização financeira já configurada. Operações de escrita exigem CSRF e `Idempotency-Key` de 16 a 128 caracteres alfanuméricos, hífen ou sublinhado.
+
+| Método e caminho | Contrato |
+| --- | --- |
+| `GET /pedidos/:id/pos-venda` | Pedido, motivos permitidos e itens com saldo de unidades e variações elegíveis. |
+| `POST /pedidos/:id/pos-venda` | `{tipo, motivo, observacoes?, descobertoEm?, itens: [{itemPedidoId, quantidade, variacaoSubstituicaoId?}]}`. Tipo `troca` ou `devolucao`. Variação obrigatória na troca. Data `AAAA-MM-DD` obrigatória para `defeito-oculto`. Retorna 201 na criação, 200 na repetição idempotente. |
+| `GET /pos-venda/pedidos-elegiveis` | Pedidos elegíveis do cliente com paginação. |
+| `GET /pos-venda` | Histórico paginado do cliente. |
+| `GET /pos-venda/:id` | Itens, instruções, códigos, valor previsto de reembolso, histórico e transições do cliente. |
+| `POST /pos-venda/:id/cancelamento` | Cancela nas situações permitidas e retorna o detalhe atualizado. |
+| `GET /administracao/pos-venda` | Paginação `pagina` e `porPagina`, filtros `busca`, `situacao`, `tipo`, `inicio` e `fim`. Retorna `{itens, pagina, porPagina, total, resumo}`. |
+| `GET /administracao/pos-venda/:id` | Detalhe, trilha administrativa e ações disponíveis. |
+| `POST /administracao/pos-venda/:id/movimentacoes` | `{situacao, justificativa?, instrucoes?, codigoPostagem?, codigoRastreamento?, codigoSubstituicao?, conferencia?: [{itemId, quantidadeRevenda}], reembolsoExternoId?}`. A exigência de cada campo depende da transição. Retorna o detalhe atualizado. |
+| `GET /pos-venda/:id/rastreamento` e `GET /administracao/pos-venda/:id/rastreamento` | Consulta a etapa `retorno` (padrão) ou `substituicao`. |
+
+O servidor retorna 404 para recurso inexistente ou fora do escopo do cliente, 409 para etapa incompatível, saldo insuficiente ou reutilização de chave com outro conteúdo, e 422 para dados inválidos. Consulte o [fluxo operacional](documentacao/POS-VENDA.md).
 
 ## E-mails transacionais
 
@@ -204,4 +228,4 @@ Essas variáveis são públicas no bundle. O front-end apresenta estados, valida
 
 ## Recursos disponíveis nesta etapa
 
-A verificação `GET /api/saude` retorna `200 { "estado": "ok" }`. A API implementa autenticação convencional, contas, catálogo, estoque, carrinho, cupons, endereços, cotações, revisão persistida e gerenciamento de pedidos. O Checkout Pro é opcional e permanece desativado por padrão. Google e Apple devolvem o redirecionamento de indisponibilidade `303`.
+A verificação `GET /api/saude` retorna `200 { "estado": "ok" }`. A API implementa autenticação convencional, contas, catálogo, estoque, carrinho, cupons, endereços, cotações, revisão persistida e gerenciamento de pedidos. O Checkout Pro é opcional e permanece desativado por padrão. Google e Apple estão disponíveis mediante configuração. O módulo de pós-venda integra os pedidos entregues ao estoque, à expedição, à conciliação de pagamentos e à fila de notificações.

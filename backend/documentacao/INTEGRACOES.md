@@ -4,21 +4,16 @@ O modo demonstrativo roda em separado e usa dados próprios para fretes, CEP, ra
 
 | Serviço | Fronteira |
 |---|---|
-| `servicos/google.js` | Montar autorização Google, trocar o código e validar a identidade OIDC do usuário |
-| `servicos/apple.js` | Montar autorização Apple, gerar segredo de cliente no servidor, trocar o código e validar identidade |
+| [Autenticação social](AUTENTICACAO-SOCIAL.md) | Autorizar Google e Apple, trocar os códigos e validar as identidades externas |
 | `servicos/cep.js` | Consultar endereço postal no ViaCEP |
 | `servicos/correios.js` | Reproduzir CalcPrecoPrazo e SRO XML com fixtures históricas |
 | `servicos/correios-api.js` | Consultar Preço, Prazo e Rastro no CWS configurado |
-| `servicos/pagamentos.js` e `servicos/mercado-pago.js` | Regras financeiras, reconciliação e cliente HTTPS do Checkout Pro |
+| `servicos/pagamentos.js`, `servicos/estornos-pos-venda.js` e `servicos/mercado-pago.js` | Regras financeiras, reconciliação, confirmação de reembolso e cliente HTTPS do Checkout Pro |
 | `servicos/emails.js`, `servicos/notificacoes-email.js` e `servicos/modelos-email.js` | Transporte HTTPS, fila transacional e templates de e-mail |
 
 ## Google e Apple
 
-O servidor recebe o início em `GET /api/v1/autenticacao/{provedor}/inicio`. Crie `state`, `nonce` e um correlator aleatório do navegador, use prazo curto e persista hashes na transação social. No Google, use o retorno GET e PKCE onde suportado pelo fluxo, com o verificador protegido no servidor. Na Apple, solicite apenas os escopos necessários, use `form_post` e um cookie temporário próprio, limitado ao caminho de retorno, `HttpOnly; Secure; SameSite=None`. Faça o consumo de `state` de modo atômico e vincule-o ao cookie de correlação. A sessão principal permanece `SameSite=Lax`.
-
-A rota Apple recebe apenas o formato esperado com tamanho limitado. Ambos os retornos validam correlação, `nonce`, assinatura com chaves do provedor, algoritmos permitidos, emissor, audiência e, se aplicável, `azp`, prazo de validade e sujeito. Troque o código exclusivamente no servidor para a URI de retorno HTTPS registrada. Dados de perfil enviados separadamente pelo navegador ficam subordinados ao token verificado. O destino final é a origem configurada e o fragmento da rota de retorno já previsto no contrato, com `303`. Registre a identidade por emissor e sujeito. Para associar a uma conta existente, exija comprovação da posse da conta MALF, além da autenticação do provedor. Processe o primeiro retorno da Apple sem presumir que nome e e-mail serão sempre reenviados. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [Apple Sign in with Apple REST API](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.)
-
-Os logotipos locais usados na tela vêm dos arquivos públicos do Google e da Apple. [Diretrizes Google](https://developers.google.com/identity/branding-guidelines) · [Imagens do botão Apple](https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms)
+A configuração, os fluxos e a homologação estão descritos em [Autenticação social](AUTENTICACAO-SOCIAL.md).
 
 ## CEP
 
@@ -81,6 +76,17 @@ IDs de administradores autorizados a solicitar estorno ficam em `PAGAMENTO_RESPO
 
 A demonstração usa dados locais. A integração controlada usa rotas, sessões e banco reais da MALF com respostas externas simuladas. Sandbox oficial exige contas de teste do fornecedor e validação dos contratos reais. Homologação comercial inclui validação operacional, reconciliação com relatórios do fornecedor e definição de responsáveis por estornos, divergências e devoluções.
 
+### Reembolsos do pós-venda
+
+O processo administrativo usa a cobrança original do Checkout Pro e os responsáveis ativos definidos em `PAGAMENTO_RESPONSAVEIS_ESTORNO`. A aplicação registra e concilia o valor. O responsável efetiva o reembolso no painel autorizado do Mercado Pago.
+
+1. Autorize o reembolso no detalhe da solicitação. A MALF consulta a cobrança autenticada, atualiza o estado financeiro e leva à fila de estornos o valor calculado em centavos. Pagamentos contestados, divergentes, estornados ou com saldo insuficiente impedem nova autorização.
+2. No painel do ambiente correspondente, encontre a cobrança pelo identificador e confira se o reembolso é integral ou parcial. Em caso de retorno ambíguo do painel, consulte o histórico financeiro antes de tentar novamente. A MALF mantém apenas um estorno em aberto por cobrança para evitar que o mesmo saldo seja autorizado em paralelo. Uma solicitação genérica de estorno aberta no painel financeiro também ocupa esse saldo.
+3. Informe o identificador do reembolso no detalhe da solicitação. A API consulta o reembolso específico e a cobrança original em endpoints autenticados. Ela exige um reembolso aprovado, criado após a autorização local, referente à mesma cobrança e com valor igual ao autorizado. O valor precisa constar do total de reembolsos confirmado no pagamento e apenas uma solicitação pode se apropriar do mesmo identificador. Uma divergência mantém o pós-venda aguardando conciliação. O estado financeiro da cobrança continua a refletir o provedor.
+4. Confira o histórico da solicitação e a ficha financeira do pedido. A vinculação ao reembolso fica auditada com operador, identificadores e valor. A operação no painel externo exige controle de acesso financeiro próprio. Faça a homologação com contas de teste, incluindo cartão e PIX quando habilitado, reembolso parcial e integral, duplicidade, divergência e indisponibilidade.
+
+O Mercado Pago já documentava devoluções em novembro de 2020. A consulta autenticada de reembolso específico segue a referência atual da Payments API, sem dependências extras. A compatibilidade histórica do endpoint específico e o comportamento do painel para cada modalidade devem ser confirmados na homologação. [Devoluções em 2020](https://www.youtube.com/watch?v=JXzDIos_fRA) · [Consultar reembolso específico](https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-api-payments/get-refund/get)
+
 ## E-mails
 
 ### Contrato e compatibilidade
@@ -132,5 +138,8 @@ A deduplicação local protege reprocessamentos dos eventos de negócio e a conc
 | Pedido cancelado | Cancele outro pedido e confira a situação no link. |
 | Pedido postado | Informe a postagem com rastreamento válido e confira o link para o pedido. |
 | Código de rastreamento | Use a mesma postagem e confira o código e o link para o pedido. |
+| Pós-venda | Confira uma mensagem por evento de solicitação recebida, aprovada, recusada, instruções de postagem, mercadoria recebida, reembolso confirmado, substituição postada e conclusão. Valide o link autenticado `/#/conta/pos-venda/{id}` em HTML e texto simples. |
+
+A fila registra as notificações de pós-venda na mesma transação da mudança de situação. O envio usa o endereço verificado da conta titular e revalida esse endereço antes de entregar a mensagem. Os detalhes da devolução, códigos de postagem e dados financeiros ficam acessíveis após autenticação na loja. Para destinatários com endereço privado da Apple, cadastre as origens de envio usadas pelo SendGrid no Apple Developer e confira a autenticação SPF e DKIM do remetente durante a homologação. [Private Email Relay da Apple](https://developer.apple.com/help/account/capabilities/configure-private-email-relay-service)
 
 O painel Activity e as caixas autorizadas fornecem a evidência da homologação manual. Avalie o Event Webhook se a operação exigir alertas automáticos de rejeição ou confirmação de entrega na MALF. Nesse caso, valide a assinatura, deduplique por `sg_event_id` e correlacione por `malf_email_id`. [Referência de eventos](https://www.twilio.com/docs/sendgrid/for-developers/tracking-events/event)
