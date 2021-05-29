@@ -4,15 +4,40 @@ const { PROVEDOR } = require("./mercado-pago");
 const estornoAberto = `EXISTS (
   SELECT 1 FROM eventos_pagamentos AS solicitacao
   WHERE solicitacao.pagamento_id = "Pagamento".id
-    AND solicitacao.tipo = 'solicitacao-estorno'
-    AND NOT EXISTS (
+    AND (
+      (solicitacao.tipo = 'solicitacao-estorno' AND NOT EXISTS (
       SELECT 1 FROM eventos_pagamentos AS confirmacao
       WHERE confirmacao.pagamento_id = solicitacao.pagamento_id
         AND confirmacao.tipo = 'confirmacao'
         AND confirmacao.dados->>'id' = solicitacao.dados->>'id'
         AND confirmacao.dados->>'situacao' = 'estornado'
+      ))
+      OR (solicitacao.tipo = 'solicitacao-estorno-pos-venda' AND NOT EXISTS (
+        SELECT 1 FROM eventos_pagamentos AS confirmacao
+        WHERE confirmacao.pagamento_id = solicitacao.pagamento_id
+          AND confirmacao.tipo = 'estorno-pos-venda-confirmado'
+          AND confirmacao.dados->>'solicitacaoId' = solicitacao.dados->>'solicitacaoId'
+      ))
     )
 )`;
+
+async function estornoPosVendaPendente(banco, pagamentoId, externo, transaction) {
+  const [registro] = await banco.query(`
+    SELECT 1
+    FROM eventos_pagamentos AS solicitacao
+    WHERE solicitacao.pagamento_id = $pagamentoId
+      AND solicitacao.tipo = 'solicitacao-estorno-pos-venda'
+      AND solicitacao.dados->>'id' = $externo
+      AND NOT EXISTS (
+        SELECT 1 FROM eventos_pagamentos AS confirmacao
+        WHERE confirmacao.pagamento_id = solicitacao.pagamento_id
+          AND confirmacao.tipo = 'estorno-pos-venda-confirmado'
+          AND confirmacao.dados->>'solicitacaoId' = solicitacao.dados->>'solicitacaoId'
+      )
+    LIMIT 1
+  `, { bind: { pagamentoId, externo }, type: QueryTypes.SELECT, transaction });
+  return Boolean(registro);
+}
 
 const conciliacaoPendente = `(
   "Pagamento".conciliado_em IS NULL OR "Pagamento".divergencia IS NOT NULL
@@ -107,7 +132,7 @@ async function historicoFinanceiro(banco, pagamento, transaction) {
   ].sort((a, b) => b.criadoEm - a.criadoEm).slice(0, 50);
   const tentativas = await ultimosEventos(banco, pagamento.id, transaction);
   const solicitacoes = await EventoPagamento.findAll({
-    where: { ...where, tipo: "solicitacao-estorno" },
+    where: { ...where, tipo: ["solicitacao-estorno", "solicitacao-estorno-pos-venda"] },
     attributes: ["id", "dados", "criadoEm"],
     order: [["id", "DESC"]],
     transaction,
@@ -116,6 +141,11 @@ async function historicoFinanceiro(banco, pagamento, transaction) {
     ? new Map((await ultimosEventos(banco, pagamento.id, transaction, true))
         .map(({ dados }) => [dados.id, dados]))
     : new Map();
+  const vinculacoes = solicitacoes.some(({ dados }) => dados.solicitacaoId)
+    ? await EventoPagamento.findAll({
+      where: { ...where, tipo: "estorno-pos-venda-confirmado" }, attributes: ["dados"], transaction,
+    }) : [];
+  const confirmados = new Map(vinculacoes.map(({ dados }) => [dados.solicitacaoId, dados.reembolsoExternoId]));
   const auditoriaLegada = solicitacoes.some(({ dados }) => !dados.usuarioId)
     ? await RegistroAuditoria.findAll({
         where: { tipoRecurso: "pedido", recursoId: String(pagamento.pedidoId), acao: "estorno-solicitado" },
@@ -131,16 +161,18 @@ async function historicoFinanceiro(banco, pagamento, transaction) {
       const atual = registros.get(dados.id);
       const reembolsado = atual?.reembolsado;
       let situacao = "solicitado";
-      if (atual?.situacao === "estornado") situacao = "efetivado";
+      const reembolsoExternoId = confirmados.get(dados.solicitacaoId);
+      if (reembolsoExternoId || (!dados.solicitacaoId && atual?.situacao === "estornado")) situacao = "efetivado";
       else if (atual?.situacao === "contestado") situacao = "contestado";
-      else if (reembolsado > (dados.reembolsado || 0)) situacao = "parcial";
+      else if (!dados.solicitacaoId && reembolsado > (dados.reembolsado || 0)) situacao = "parcial";
       return {
         id, pagamentoExterno: dados.id, criadoEm, situacao,
         usuarioId: dados.usuarioId ?? atores.get(dados.id) ?? null,
         valorCentavos: dados.valor ?? null,
+        ...(dados.solicitacaoId && { solicitacaoId: dados.solicitacaoId, reembolsoExternoId: reembolsoExternoId ?? null }),
       };
     }),
   };
 }
 
-module.exports = { listarFinanceiro, historicoFinanceiro, ultimosEventos, estornoAberto };
+module.exports = { listarFinanceiro, historicoFinanceiro, ultimosEventos, estornoAberto, estornoPosVendaPendente };
