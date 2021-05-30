@@ -25,7 +25,8 @@ const {
   ESTADOS_COM_RECEBIMENTO,
 } = require("./estado-pagamento");
 
-const { listarFinanceiro, ultimosEventos } = require("./financeiro");
+const { listarFinanceiro, ultimosEventos, estornoPosVendaPendente } = require("./financeiro");
+const criarEstornosPosVenda = require("./estornos-pos-venda");
 
 const ESTADOS_COM_REPETICAO = ["pendente", "recusado", "cancelado", "expirado"];
 const PERIODO_CONFERENCIA = 180 * 24 * 60 * 60 * 1000;
@@ -901,6 +902,8 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
       const existente = await EventoPagamento.findOne({ where, transaction });
       if (existente && String(existente.pagamentoId) === String(pagamento.id))
         return { solicitadoEm: existente.criadoEm, pagamentoExterno: externo };
+      if (await estornoPosVendaPendente(banco, pagamento.id, externo, transaction))
+        throw conflito("estorno-pendente", "Conclua o estorno em andamento para registrar outro reembolso neste pagamento.");
       const ultimo = await ultimoEvento(pagamento.id, externo, transaction, ["confirmacao", "divergencia"]);
       if (
         existente || ultimo?.tipo !== "confirmacao" ||
@@ -949,6 +952,10 @@ function criarServicoPagamentos(banco, pedidos, ambiente, transporte, emails = c
     processarAvisos,
     solicitarEstorno,
     podeSolicitarEstorno,
+    exigirResponsavelEstorno: exigirResponsavel,
+    ...criarEstornosPosVenda({
+      banco, mercadoPago, mesmoEscopo, exigirResponsavel, exigirDisponibilidade, buscarDados, aplicar, auditar,
+    }),
   };
 }
 
