@@ -1,7 +1,7 @@
 const { createCipheriv, createDecipheriv, createHmac, randomBytes } = require("crypto");
 const { QueryTypes } = require("sequelize");
 const { normalizarEmail } = require("../validacoes/autenticacao");
-const { criarModeloEmail, TIPOS_EMAIL } = require("./modelos-email");
+const { criarModeloEmail, TIPOS_EMAIL, EMAILS_POS_VENDA } = require("./modelos-email");
 
 const INTERVALOS_MS = [60000, 300000, 1800000];
 const MAX_ESPERA_MS = 7 * 24 * 3600000;
@@ -53,6 +53,17 @@ function criarServicoEmails(banco, ambiente, transporte) {
         destinatario: normalizarEmail(usuario.email),
       }, transaction, token?.expiraEm);
     },
+    posVenda(solicitacao, pedido, usuario, situacao, transaction) {
+      if (!Object.prototype.hasOwnProperty.call(EMAILS_POS_VENDA, situacao) ||
+          !usuario?.ativo || !usuario.emailVerificadoEm ||
+          String(pedido.usuarioId) !== String(usuario.id)) return;
+      const tipo = EMAILS_POS_VENDA[situacao];
+      return registrar(tipo, tipo + ":" + solicitacao.id, {
+        solicitacaoId: String(solicitacao.id), numero: pedido.numero,
+        usuarioId: usuario.id, nome: usuario.nome,
+        destinatario: normalizarEmail(usuario.email), exigeEmailVerificado: true,
+      }, transaction);
+    },
     pedido(tipo, pedido, transaction, rastreamento) {
       return registrar(tipo, tipo + ":" + pedido.id, {
         id: String(pedido.id), numero: pedido.numero, totalCentavos: pedido.totalCentavos,
@@ -99,16 +110,17 @@ function criarProcessadorEmails(banco, ambiente, transporte, log = console) {
     return registro;
   }
 
-  async function contaVigente(tipo, { usuarioId, tokenId, destinatario }) {
+  async function contaVigente(tipo, { usuarioId, tokenId, destinatario, exigeEmailVerificado }) {
     if (!usuarioId) return true;
     const [registro] = await banco.query(`
       SELECT 1 FROM usuarios u
       WHERE u.id = $usuarioId AND u.ativo AND u.email = $destinatario
+        AND (NOT $exigeEmailVerificado::boolean OR u.email_verificado_em IS NOT NULL)
         AND ($tokenId::bigint IS NULL OR EXISTS (
           SELECT FROM tokens_usuarios t WHERE t.usuario_id = u.id AND t.id = $tokenId
             AND t.finalidade = $tipo AND t.usado_em IS NULL AND t.expira_em > statement_timestamp()
         ))
-    `, { bind: { tipo, usuarioId, tokenId: tokenId ?? null, destinatario }, type: QueryTypes.SELECT });
+    `, { bind: { tipo, usuarioId, tokenId: tokenId ?? null, destinatario, exigeEmailVerificado: Boolean(exigeEmailVerificado) }, type: QueryTypes.SELECT });
     return Boolean(registro);
   }
 
