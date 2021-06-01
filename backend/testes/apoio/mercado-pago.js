@@ -13,11 +13,13 @@ function fornecedorControlado() {
   const preferencias = new Map();
   const pagamentos = new Map();
   const ordens = new Map();
+  const reembolsos = new Map();
   const criacoes = [];
   const controle = {
     preferencias,
     pagamentos,
     ordens,
+    reembolsos,
     criacoes,
     aposCriar: null,
     aoConsultar: null,
@@ -68,6 +70,8 @@ function fornecedorControlado() {
     if (caminho.startsWith("/checkout/preferences/"))
       return preferencias.get(id) || null;
     if (caminho.startsWith("/merchant_orders/")) return ordens.get(id) || null;
+    const reembolso = /^\/v1\/payments\/([^/]+)\/refunds\/([^/]+)$/.exec(caminho);
+    if (reembolso) return reembolsos.get(reembolso[1] + ":" + reembolso[2]) || null;
     if (caminho.startsWith("/v1/payments/")) {
       const resultado = pagamentos.get(id);
       if (controle.aoConsultar) await controle.aoConsultar(id);
