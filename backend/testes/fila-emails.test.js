@@ -1,7 +1,9 @@
 const { randomBytes } = require("crypto");
 const { QueryTypes } = require("sequelize");
 const { conectarBanco } = require("../src/configuracoes/banco");
+const definirModelos = require("../src/modelos/indice");
 const { criarServicoEmails, criarProcessadorEmails, TIPOS_EMAIL } = require("../src/servicos/notificacoes-email");
+const { EMAILS_POS_VENDA } = require("../src/servicos/modelos-email");
 const { executarIntegracao } = require("./apoio/carrinho");
 
 executarIntegracao("Fila persistente de e-mails em PostgreSQL", () => {
@@ -14,7 +16,10 @@ executarIntegracao("Fila persistente de e-mails em PostgreSQL", () => {
   let emails;
   let processador;
 
-  beforeAll(() => { banco = conectarBanco("teste"); });
+  beforeAll(() => {
+    banco = conectarBanco("teste");
+    definirModelos(banco);
+  });
   beforeEach(() => {
     transporte = { enviar: jest.fn().mockResolvedValue({ estado: "aceito" }) };
     emails = criarServicoEmails(banco, ambiente, transporte);
@@ -61,6 +66,47 @@ executarIntegracao("Fila persistente de e-mails em PostgreSQL", () => {
     expect(transporte.enviar).toHaveBeenCalledTimes(1);
     const [aceito] = await registros();
     expect(aceito).toMatchObject({ estado: "aceito", tentativas: 1, conteudo: null });
+  });
+
+  test("confirma o pós-venda após commit, envia uma mensagem e verifica a titularidade do e-mail", async () => {
+    const { Usuario } = banco.models;
+    const usuario = await Usuario.create({
+      nome: "Cliente do pós-venda", email: prefixo + "@example.test", emailVerificadoEm: new Date(),
+    });
+    const solicitacao = { id: prefixo + "-pos-venda" };
+    const pedidoRelacionado = { usuarioId: usuario.id, numero: "MALF-123" };
+    const chavesPosVenda = [
+      EMAILS_POS_VENDA.solicitada, EMAILS_POS_VENDA.aprovada, EMAILS_POS_VENDA.reembolsada,
+    ].map((tipo) => tipo + ":" + solicitacao.id);
+    chaves.push(...chavesPosVenda);
+    try {
+      await expect(banco.transaction(async (transaction) => {
+        await emails.posVenda(solicitacao, pedidoRelacionado, usuario, "aprovada", transaction);
+        throw new Error("operação revertida");
+      })).rejects.toThrow("operação revertida");
+      const registrar = () => banco.transaction((transaction) =>
+        emails.posVenda(solicitacao, pedidoRelacionado, usuario, "solicitada", transaction));
+      await Promise.all([registrar(), registrar()]);
+      await processador.processarFila();
+      expect(transporte.enviar).toHaveBeenCalledTimes(1);
+      expect(transporte.enviar.mock.calls[0][0]).toMatchObject({
+        destinatario: usuario.email,
+        assunto: "Solicitação recebida | MALF",
+        texto: expect.stringContaining("/#/conta/pos-venda/" + solicitacao.id),
+      });
+      await banco.transaction((transaction) =>
+        emails.posVenda(solicitacao, pedidoRelacionado, usuario, "reembolsada", transaction));
+      await usuario.update({ emailVerificadoEm: null });
+      await processador.processarFila();
+      expect(transporte.enviar).toHaveBeenCalledTimes(1);
+      const resultado = (await registros()).filter(({ chave }) => chavesPosVenda.includes(chave));
+      expect(resultado.map(({ estado }) => estado)).toEqual(["aceito", "descartado"]);
+    } finally {
+      await banco.query("DELETE FROM fila_emails WHERE chave IN (:chavesPosVenda)", {
+        replacements: { chavesPosVenda },
+      });
+      await usuario.destroy();
+    }
   });
 
   test("adiciona espera limitada e retoma após indisponibilidade transitória", async () => {
