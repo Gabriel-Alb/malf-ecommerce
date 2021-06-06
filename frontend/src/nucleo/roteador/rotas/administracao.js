@@ -105,6 +105,20 @@ export default {
       },
     },
     {
+      path: 'pos-venda',
+      name: 'pos-venda-administrativo',
+      props: { administrativo: true },
+      component: () => import('@/modulos/pos-venda/telas/TelaListaPosVenda.vue'),
+      meta: { titulo: 'Trocas e devoluções — MALF' },
+    },
+    {
+      path: 'pos-venda/:id',
+      name: 'detalhe-pos-venda-administrativo',
+      props: ({ params }) => ({ ...params, administrativo: true }),
+      component: () => import('@/modulos/pos-venda/telas/TelaDetalhePosVenda.vue'),
+      meta: { titulo: 'Solicitação de pós-venda — MALF', navegacao: 'pos-venda-administrativo' },
+    },
+    {
       path: 'financeiro',
       name: 'financeiro-administrativo',
       component: () =>
