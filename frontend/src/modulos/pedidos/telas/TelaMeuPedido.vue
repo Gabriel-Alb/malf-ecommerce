@@ -82,6 +82,13 @@
           </template>
         </section>
       </div>
+      <div v-if="!simulacao" class="mt-6 flex flex-wrap items-center gap-4 text-sm">
+        <router-link v-if="pedido.situacao === 'entregue' || (pedido.expedicao && pedido.expedicao.entregueEm)"
+          :to="{ name: 'nova-solicitacao-pos-venda', params: { id: pedido.id } }" class="botao botao--contorno">
+          Solicitar troca ou devolução
+        </router-link>
+        <router-link :to="{ name: 'meu-pos-venda' }" class="link-textual">Minhas solicitações de pós-venda</router-link>
+      </div>
       <div v-if="pedido.podeCancelar && !simulacao" class="mt-7 text-sm">
         <button v-if="!confirmando" type="button" class="botao botao--contorno" @click="confirmando = true">Cancelar
           pedido</button>

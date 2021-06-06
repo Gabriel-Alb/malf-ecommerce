@@ -86,6 +86,11 @@
           {{ item.pagamentoExterno }} · {{ situacoesEstorno[item.situacao] }} · {{ formatarDataAdministrativa(item.criadoEm, true) }}
           <span v-if="item.usuarioId"> · Usuário #{{ item.usuarioId }}</span>
           <span v-if="item.valorCentavos != null"> · {{ formatarCentavos(item.valorCentavos) }}</span>
+          <span v-if="item.reembolsoExternoId"> · Reembolso #{{ item.reembolsoExternoId }}</span>
+          <router-link v-if="item.solicitacaoId" class="link-textual ml-2"
+            :to="{ name: 'detalhe-pos-venda-administrativo', params: { id: item.solicitacaoId } }">
+            Pós-venda #{{ item.solicitacaoId }}
+          </router-link>
         </li>
       </ul>
     </div>
@@ -147,6 +152,8 @@ export default {
       tipos: {
         confirmacao: 'Estado confirmado', divergencia: 'Divergência', ignorado: 'Atualização fora de ordem',
         'solicitacao-estorno': 'Análise de estorno solicitada',
+        'solicitacao-estorno-pos-venda': 'Reembolso do pós-venda solicitado',
+        'estorno-pos-venda-confirmado': 'Reembolso do pós-venda confirmado',
         'conciliacao-solicitada': 'Conferência solicitada'
       },
       situacoesEstorno: {
@@ -167,7 +174,8 @@ export default {
     solicitacoes() { return this.dados.solicitacoes || [] },
     estornaveis() {
       if (!this.dados.podeSolicitarEstorno) return []
-      const anteriores = new Set([...this.solicitados, ...this.solicitacoes.map((item) => item.pagamentoExterno)])
+      const bloqueios = this.solicitacoes.filter((item) => !item.solicitacaoId || item.situacao !== 'efetivado')
+      const anteriores = new Set([...this.solicitados, ...bloqueios.map((item) => item.pagamentoExterno)])
       return this.tentativas.filter(({ tipo, dados }) =>
         tipo === 'confirmacao' && ['aprovado', 'estorno-parcial'].includes(dados.situacao) && !anteriores.has(dados.id))
         .map(({ dados }) => dados.id)
