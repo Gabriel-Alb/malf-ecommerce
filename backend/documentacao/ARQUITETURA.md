@@ -14,7 +14,7 @@ A API usa um **monólito em camadas baseado em MVC com serviços**. O front-end 
 | `servicos/` | Implementar regras comerciais, operações transacionais e integrações usando os modelos diretamente |
 | `banco/` | Aplicar versões do esquema e sementes independentes |
 
-Os modelos estão agrupados por domínio em `contas.js`, `catalogo.js`, `checkout.js` e `pedidos.js`. `indice.js` declara as associações entre domínios. A implementação inicial agrupa entidades pequenas e mantém migrações SQL versionadas como descrição exata das restrições e dos índices PostgreSQL. O CLI só aplica essas migrações. A criação da aplicação recebe ambiente, banco e armazenamento de sessão. Os testes básicos podem fornecer somente um armazenamento em memória. Os testes de conta usam PostgreSQL e injetam um transporte de e-mail controlado.
+Os modelos estão agrupados por domínio em `contas.js`, `catalogo.js`, `checkout.js`, `pedidos.js` e `pos-venda.js`. `indice.js` declara as associações entre domínios. A implementação inicial agrupa entidades pequenas e mantém migrações SQL versionadas como descrição exata das restrições e dos índices PostgreSQL. O CLI só aplica essas migrações. A criação da aplicação recebe ambiente, banco e armazenamento de sessão. Os testes básicos podem fornecer somente um armazenamento em memória. Os testes de conta usam PostgreSQL e injetam um transporte de e-mail controlado.
 
 ## Rotas disponíveis
 
@@ -26,7 +26,8 @@ Os modelos estão agrupados por domínio em `contas.js`, `catalogo.js`, `checkou
 | `POST /api/v1/autenticacao/{cadastro,entrar,sair,recuperacao,redefinicao,verificacao,verificacao/reenviar}` | Cadastro, sessão e confirmação de posse do e-mail |
 | `GET/PATCH /api/v1/usuarios/me`, `PATCH /api/v1/usuarios/me/senha` | Consulta, edição de nome e alteração de senha pelo titular |
 | `GET /api/v1/administracao/painel` | Indicadores e amostras do banco para administradores |
-| Início e retorno de Google e Apple | `303` de indisponibilidade na rota de retorno contratual |
+| Início, retorno e vínculos de Google e Apple | OAuth 2.0/OIDC e sessão local, conforme os provedores habilitados |
+| Pós-venda do cliente e da administração | Elegibilidade, solicitações, rastreio e movimentações sob autorização |
 
 O front-end envia cookies com credenciais e usa os erros `{ erro: { codigo, mensagem, campos? } }`. A base comercial permanece `/api/v1`. A verificação de saúde é independente dessa versão e das sessões. Foram mantidos os verbos, caminhos e formatos existentes. A cotação do carrinho agora omite campos opcionais de produto e variação na ausência de valores, conforme o contrato.
 
@@ -50,4 +51,4 @@ Corte inclusivo de **6 de fevereiro de 2021 UTC**. O npm 6.14.10 gerou o lockfil
 | Jest | 26.6.3 | 2020-11-04 | Testes |
 | Supertest | 6.1.3 | 2021-01-25 | Testes HTTP |
 
-OAuth 2.0 e OpenID Connect serão ativados com provedores após a autenticação local e a definição das credenciais. [Registro npm](https://registry.npmjs.org/) · [Node.js 14.15.4](https://nodejs.org/en/blog/release/v14.15.4) · [PostgreSQL 13.1](https://www.postgresql.org/docs/release/13.1/)
+Os controles de OAuth 2.0 e OpenID Connect usam a biblioteca padrão do Node e a persistência PostgreSQL existente. O pós-venda usa as camadas MVC e os serviços de estoque, logística, financeiro e e-mails. [Registro npm](https://registry.npmjs.org/) · [Node.js 14.15.4](https://nodejs.org/en/blog/release/v14.15.4) · [PostgreSQL 13.1](https://www.postgresql.org/docs/release/13.1/)

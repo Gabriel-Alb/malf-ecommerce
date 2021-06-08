@@ -5,12 +5,13 @@ O esquema PostgreSQL 13 é criado por migrações transacionais versionadas. Cad
 | Domínio | Tabelas e invariantes |
 |---|---|
 | Conta | `usuarios` tem e-mail normalizado único, perfil cliente/administrador e hash de senha opcional para contas federadas. `identidades_sociais` tem identidade única por emissor e sujeito, com um vínculo por provedor e conta. `tokens_usuarios` registra finalidade, hash, expiração e uso único. `enderecos` pertence à conta e valida CEP/UF. |
-| Sessão e OAuth | `sessoes` guarda a sessão persistida e a expiração. A revogação apaga os dados e conserva o identificador até a expiração para impedir regravações concorrentes. `transacoes_sociais` guarda a correlação descartável por hashes de `state`, navegador e `nonce`, com prazo curto e consumo único a implementar. |
+| Sessão e OAuth | `sessoes` guarda a sessão persistida e a expiração. A revogação apaga os dados e conserva o identificador até a expiração para impedir regravações concorrentes. `transacoes_sociais` guarda a correlação descartável por hashes de `state`, navegador e `nonce`, com validade de dez minutos e consumo sob bloqueio. A migração 20210206001500 acrescenta o contexto do vínculo e o ticket descartável do retorno Apple. |
 | Catálogo e estoque | `categorias` tem ID textual. `produtos` guarda SKU, preço base, características, dimensões e versão de estoque. `imagens_produtos` ordena imagens com posição única, onde 0 representa a principal. `variacoes_produtos` controla estoque físico, estoque reservado e configuração de peso/dimensões opcional por variação. Unicidade separa grades simples e combinações de cor/tamanho. |
 | Carrinho e cupons | `carrinhos` exige um titular, conta ou navegador, e limita a um carrinho ativo por titular. `itens_carrinhos` limita a uma linha por variação e guarda `preco_centavos` para detectar alterações em relação ao catálogo. `cupons` admite desconto fixo em centavos ou percentual em pontos-base, com mínimo, validade e limites global e por cliente. A migração `20210206000700` acrescenta os campos de preço e limite por cliente e indexa pedidos por cupom e conta. |
 | Frete e revisão | `cotacoes_frete` vincula prazo, CEPs, opções e pacote a um carrinho/versionamento ou produto/navegador. O pacote retém parâmetros verificados no servidor, inclusive item ou variação, peso e dimensões. `revisoes_checkout` guarda versão do carrinho, valores, endereço fiscal/logístico aplicável, resumo das linhas, cotação escolhida e vencimento. |
 | Pedido e estoque | `pedidos` guarda cliente, endereço, frete, descontos e total como dados congelados da compra. `itens_pedidos` guarda IDs comerciais, nome, SKU, cor, tamanho, quantidade e preço unitário mesmo quando o catálogo muda. `reservas_estoque` guarda uma reserva por item com quantidade, expiração e estado. |
 | Pagamento e envio | `pagamentos` registra um pagamento lógico por pedido, valor, forma, estado e referência, independentemente da situação do pedido. `eventos_pagamentos` tem unicidade por provedor e evento, inclusive quando um evento chega antes de seu pagamento. `envios` registra uma remessa por pedido com modalidade, estado e código de rastreamento. |
+| Pós-venda | A migração `20210206001600` cria `solicitacoes_pos_venda`, `itens_solicitacoes_pos_venda` e `historico_pos_venda`. O pedido e os itens históricos identificam as unidades elegíveis. As constraints registram o valor calculado, variações, conferência, estados, operações idempotentes e reembolso externo único. |
 | Idempotência e administração | `idempotencias_pedidos` guarda solicitação, escopo, vínculo ao pedido e resposta original, com prazo de retenção definido pela operação. `notificacoes` aponta para um produto ou pedido. `registros_auditoria` guarda ator, ação, alvo e metadados sanitizados, preservando o evento se o ator for removido. |
 
 A migração `20210206000800` inclui destinatário, identificação opcional, indicador principal e versão nos endereços. Preenche destinatários históricos com o nome da conta e escolhe o primeiro registro de cada titular como principal. O índice único parcial impede dois principais e as operações da API serializam a escolha bloqueando a conta. Pedidos preservam os dados copiados em JSONB.
@@ -49,6 +50,11 @@ erDiagram
     PEDIDOS ||--o| ENVIOS : despacha
     PEDIDOS ||--o| IDEMPOTENCIAS_PEDIDOS : identifica
     PEDIDOS o|--o{ NOTIFICACOES : motiva
+    PEDIDOS ||--o{ SOLICITACOES_POS_VENDA : recebe
+    SOLICITACOES_POS_VENDA ||--|{ ITENS_SOLICITACOES_POS_VENDA : inclui
+    SOLICITACOES_POS_VENDA ||--o{ HISTORICO_POS_VENDA : registra
+    ITENS_PEDIDOS ||--o{ ITENS_SOLICITACOES_POS_VENDA : origina
+    VARIACOES_PRODUTOS o|--o{ ITENS_SOLICITACOES_POS_VENDA : substitui
     ITENS_PEDIDOS ||--o| RESERVAS_ESTOQUE : reserva
     PAGAMENTOS o|--o{ EVENTOS_PAGAMENTOS : recebe
     SESSOES {
