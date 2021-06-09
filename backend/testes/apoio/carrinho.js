@@ -5,6 +5,7 @@ const { conectarBanco } = require("../../src/configuracoes/banco");
 const { lerAmbiente } = require("../../src/configuracoes/ambiente");
 const { ArmazenamentoSessoes } = require("../../src/configuracoes/sessao");
 const criarAplicacao = require("../../src/aplicacao");
+const { TIPOS_EMAIL } = require("../../src/servicos/notificacoes-email");
 
 const executarIntegracao =
   process.env.BANCO_TESTE_EXECUTAR === "true" ? describe : describe.skip;
@@ -44,6 +45,9 @@ function prepararLoja({ configuracao = {}, provedores = {} } = {}) {
       if (contas.length) {
         const {
           Pedido,
+          SolicitacaoPosVenda,
+          ItemSolicitacaoPosVenda,
+          HistoricoPosVenda,
           ItemPedido,
           ReservaEstoque,
           IdempotenciaPedido,
@@ -61,6 +65,28 @@ function prepararLoja({ configuracao = {}, provedores = {} } = {}) {
             where,
           });
           const vinculo = { pedidoId: pedidos.map(({ id }) => id) };
+          if (vinculo.pedidoId.length) {
+            const { PEDIDO, PAGAMENTO, CANCELAMENTO, EXPEDICAO, RASTREAMENTO } = TIPOS_EMAIL;
+            await loja.banco.query(`
+              DELETE FROM fila_emails
+              WHERE tipo = ANY($tipos::text[]) AND split_part(chave, ':', 2) = ANY($ids::text[])
+            `, {
+              bind: { tipos: [PEDIDO, PAGAMENTO, CANCELAMENTO, EXPEDICAO, RASTREAMENTO], ids: vinculo.pedidoId },
+              ...opcoes,
+            });
+          }
+          const solicitacoes = await SolicitacaoPosVenda.findAll({
+            ...opcoes, attributes: ["id"], where: vinculo,
+          });
+          const solicitacaoId = solicitacoes.map(({ id }) => id);
+          if (solicitacaoId.length) {
+            await loja.banco.query("DELETE FROM fila_emails WHERE tipo LIKE 'pos-venda-%' AND split_part(chave, ':', 2) = ANY($ids::text[])", {
+              bind: { ids: solicitacaoId }, ...opcoes,
+            });
+            await HistoricoPosVenda.destroy({ ...opcoes, where: { solicitacaoId } });
+            await ItemSolicitacaoPosVenda.destroy({ ...opcoes, where: { solicitacaoId } });
+            await SolicitacaoPosVenda.destroy({ ...opcoes, where: vinculo });
+          }
           const itens = await ItemPedido.findAll({
             ...opcoes,
             attributes: ["id"],

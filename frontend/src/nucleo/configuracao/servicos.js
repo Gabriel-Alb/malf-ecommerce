@@ -20,6 +20,7 @@ import { criarServicoAdministracao } from '@/modulos/administracao/servicos/admi
 import { criarServicoEnderecos } from '@/modulos/enderecos/servicos/enderecos'
 import { criarServicoEntrega } from '@/modulos/frete/servicos/entrega'
 import { criarServicoPagamentos } from '@/modulos/pagamentos/servicos/pagamentos'
+import { criarServicoPosVenda } from '@/modulos/pos-venda/servicos/pos-venda'
 
 export function criarServicosLoja({
   ambiente,
@@ -75,5 +76,6 @@ export function criarServicosLoja({
     enderecos: criarServicoEnderecos(http, autenticacao, armazenamento),
     fretes: criarServicoEntrega(http, fonteDados, autenticacao),
     pagamentos: criarServicoPagamentos(http, fonteDados, autenticacao),
+    posVenda: http ? criarServicoPosVenda(http) : null,
   }
 }

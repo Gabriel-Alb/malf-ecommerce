@@ -127,6 +127,11 @@ function criarServicoAutenticacao(
       }
     },
 
+    async registrarContaSocial(usuario, transaction) {
+      await emails.conta(TIPOS_EMAIL.BOAS_VINDAS, usuario, transaction);
+      if (!usuario.emailVerificadoEm) await emitirCodigo(usuario, VERIFICACAO, transaction);
+    },
+
     async entrar(dados) {
       const email = normalizarEmail(dados.email);
       const senha = dados.senha;

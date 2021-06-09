@@ -3,6 +3,7 @@ const dominios = [
   require("./catalogo"),
   require("./checkout"),
   require("./pedidos"),
+  require("./pos-venda"),
 ];
 
 function definirModelos(banco) {
@@ -211,6 +212,12 @@ function definirModelos(banco) {
     "pedido",
     "idempotencia",
   );
+  vincular("SolicitacaoPosVenda", "Pedido", "pedidoId", "pedido", "solicitacoesPosVenda", "RESTRICT");
+  vincular("ItemSolicitacaoPosVenda", "SolicitacaoPosVenda", "solicitacaoId", "solicitacao", "itens", "RESTRICT");
+  vincular("ItemSolicitacaoPosVenda", "ItemPedido", "itemPedidoId", "itemOriginal", null, "RESTRICT");
+  vincular("ItemSolicitacaoPosVenda", "VariacaoProduto", "variacaoSubstituicaoId", "variacaoSubstituicao", null, "RESTRICT");
+  vincular("HistoricoPosVenda", "SolicitacaoPosVenda", "solicitacaoId", "solicitacao", "historico", "RESTRICT");
+  vincular("HistoricoPosVenda", "Usuario", "usuarioId", "operador", null, "SET NULL");
   return modelos;
 }
 

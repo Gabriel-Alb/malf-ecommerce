@@ -84,3 +84,7 @@ O servidor consulta avisos assinados gravados entre rodadas de cinco segundos e 
 Use `npm run pedidos:expirar -- --executar` e `npm run pagamentos:reconciliar -- --executar` com `AMBIENTE` e o banco da instância definidos para execução manual. Esses comandos e o servidor usam os mesmos bloqueios de sessão do PostgreSQL. As leituras do fornecedor ocorrem fora das transações de negócio. Em operação, mantenha a API supervisionada e capture falhas sanitizadas. Configure intervalo `0` somente quando um agendador externo assumir a rotina correspondente. Nesse caso, monitore a execução e o código de saída do comando. Ambas as rotinas devem usar conexão com afinidade à sessão PostgreSQL, como conexão direta ou pool em modo de sessão.
 
 Consulte os [contratos HTTP](CONTRATOS-API.md), as [regras transacionais](documentacao/BANCO-DE-DADOS.md) e a [configuração do Mercado Pago](documentacao/INTEGRACOES.md#pagamentos).
+
+## Acesso social e pós-venda
+
+Aplique as migrations 015 e 016 para atualizar uma base existente. Configure Google e Apple e consulte os retornos exatos no [guia de autenticação social](documentacao/AUTENTICACAO-SOCIAL.md). O [guia de pós-venda](documentacao/POS-VENDA.md) descreve operação, estoque, reembolsos e homologação. Os contratos públicos estão em [CONTRATOS-API.md](CONTRATOS-API.md).

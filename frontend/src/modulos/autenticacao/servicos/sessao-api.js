@@ -43,6 +43,22 @@ export function criarServicoSessaoApi(http) {
     verificar: (dados) => enviar('verificacao', dados),
     reenviarVerificacao: () =>
       http.solicitar('/autenticacao/verificacao/reenviar', { metodo: 'POST' }),
+    async provedoresSociais() {
+      const { provedores } = await http.solicitar('/autenticacao/provedores', { ignorarExpiracao: true })
+      return provedores.filter((provedor) => ['google', 'apple'].includes(provedor))
+    },
+    identidadesSociais() {
+      return http.solicitar('/autenticacao/identidades')
+    },
+    async vincularSocial({ provedor, senha }) {
+      const origens = { google: 'https://accounts.google.com', apple: 'https://appleid.apple.com' }
+      if (!['google', 'apple'].includes(provedor)) throw new Error('Provedor de acesso inválido.')
+      const { endereco } = await http.solicitar('/autenticacao/' + provedor + '/vinculo', {
+        metodo: 'POST', dados: { senha },
+      })
+      if (new URL(endereco).origin !== origens[provedor]) throw new Error('Endereço de autorização inválido.')
+      return endereco
+    },
     iniciarSocial(provedor) {
       if (!['google', 'apple'].includes(provedor))
         throw new Error('Provedor de acesso inválido.')

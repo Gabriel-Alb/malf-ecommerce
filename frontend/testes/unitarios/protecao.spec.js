@@ -47,6 +47,8 @@ test.each([
   '/administracao/pedidos',
   '/administracao/pedidos/1003?origem=lista#pedido',
   '/administracao/notificacoes',
+  '/administracao/pos-venda',
+  '/administracao/pos-venda/13',
   '/admin/pedidos/1003?origem=lista#pedido',
 ])(
   'redireciona visitantes para a tela de entrada com o endereço completo: %s',

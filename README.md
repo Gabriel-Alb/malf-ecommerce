@@ -39,4 +39,4 @@ As rotas principais usam `/entrar`, `/finalizar-compra`, `/conta` e `/administra
 
 ## Back-end
 
-A base Express e PostgreSQL é executada separadamente em `backend/`. Consulte as [instruções da API](backend/README.md) para configurar o banco e rodar migrações e testes, e o [diagrama de banco de dados](backend/documentacao/BANCO-DE-DADOS.md) para ver os relacionamentos. A loja usa o modo demonstrativo para os fluxos comerciais durante a implementação incremental da API.
+A base Express e PostgreSQL é executada separadamente em `backend/`. Consulte as [instruções da API](backend/README.md) para configurar o banco e rodar migrações e testes, e o [diagrama de banco de dados](backend/documentacao/BANCO-DE-DADOS.md) para ver os relacionamentos. No modo integrado, a loja oferece [acesso social](backend/documentacao/AUTENTICACAO-SOCIAL.md) e [trocas e devoluções](backend/documentacao/POS-VENDA.md) na conta do cliente e no painel administrativo.

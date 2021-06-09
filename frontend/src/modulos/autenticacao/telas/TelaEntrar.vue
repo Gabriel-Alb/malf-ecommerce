@@ -43,26 +43,10 @@
 
         <p v-if="aviso" class="mt-4 text-sm" role="status">{{ aviso }}</p>
         <div class="mt-4 flex flex-wrap gap-3 text-sm">
-          <router-link :to="{ name: 'cadastro' }" class="link-textual">Criar conta</router-link>
+          <router-link :to="{ name: 'cadastro', query: $route.query }" class="link-textual">Criar conta</router-link>
           <router-link :to="{ name: 'recuperar-senha' }" class="link-textual">Esqueci a senha</router-link>
         </div>
-        <div class="separador-social mt-6 mb-4 text-xs texto-suave">ou</div>
-        <div class="grid gap-2" :aria-busy="Boolean(provedorPendente)">
-          <button v-for="provedor in provedores" :key="provedor.id" type="button"
-            class="botao botao--contorno acesso-social" :disabled="simulacao || enviando || Boolean(provedorPendente)"
-            :aria-describedby="simulacao ? 'acesso-social-indisponivel' : null" @click="entrarCom(provedor.id)">
-            <span class="acesso-social-logotipo" :class="{ 'acesso-social-logotipo--apple': provedor.id === 'apple' }">
-              <img :src="provedor.logotipo" alt="" width="20" height="20" />
-            </span>
-            Continuar com {{ provedor.nome }}
-          </button>
-        </div>
-        <p v-if="simulacao" id="acesso-social-indisponivel" class="mt-2 text-xs texto-suave">
-          Google e Apple estão indisponíveis no modo demonstrativo.
-        </p>
-        <p v-if="provedorPendente" class="mt-2 text-sm" role="status">Redirecionando para {{ nomeProvedorPendente }}…
-        </p>
-        <p v-if="erroSocial" class="erro-acesso" role="alert">{{ erroSocial }}</p>
+        <BotoesAcessoSocial :desabilitado="enviando" @pendente="provedorPendente = $event" />
         <details v-if="$store.state.simulacao"
           class="demonstracao-acesso mt-6 pt-4 text-sm border-0 border-t border-solid borda-suave">
           <summary class="font-medium">Contas demonstrativas</summary>
@@ -86,54 +70,25 @@
 import IconeSeta from '@/compartilhado/componentes/IconeSeta.vue'
 import imagemColecao from '@/recursos/imagens/colecao.jpg'
 import imagemColecaoMenor from '@/recursos/imagens/colecao-640.jpg'
-import logotipoGoogle from '@/recursos/imagens/autenticacao/google.png'
-import logotipoApple from '@/recursos/imagens/autenticacao/apple.png'
+import BotoesAcessoSocial from '@/modulos/autenticacao/componentes/BotoesAcessoSocial.vue'
 import { destinoAposEntrar } from '@/nucleo/roteador/protecao'
 import { emailValido } from '@/compartilhado/utilitarios/validacao'
 
 export default {
   name: 'TelaEntrar',
-  components: { IconeSeta },
+  components: { IconeSeta, BotoesAcessoSocial },
   data() {
     return {
       imagensColecao: imagemColecaoMenor + ' 640w, ' + imagemColecao + ' 1440w',
-      provedores: [
-        { id: 'google', nome: 'Google', logotipo: logotipoGoogle },
-        { id: 'apple', nome: 'Apple', logotipo: logotipoApple },
-      ],
       email: '', senha: '', visivel: false, enviando: false, erros: {},
-      provedorPendente: '', erroSocial: '',
+      provedorPendente: false,
     }
   },
   computed: {
     simulacao() { return this.$store.state.simulacao },
-    nomeProvedorPendente() {
-      const provedor = this.provedores.find(({ id }) => id === this.provedorPendente)
-      return provedor ? provedor.nome : ''
-    },
     aviso() { return this.$store.state.autenticacao.aviso || this.$store.state.autenticacao.erro },
   },
-  mounted() { window.addEventListener('pageshow', this.restaurarBotoesSociais) },
-  beforeDestroy() { window.removeEventListener('pageshow', this.restaurarBotoesSociais) },
   methods: {
-    restaurarBotoesSociais(evento) {
-      if (evento.persisted) this.provedorPendente = ''
-    },
-    async entrarCom(provedor) {
-      if (this.simulacao || this.enviando || this.provedorPendente) return
-      this.provedorPendente = provedor
-      this.erroSocial = ''
-      try {
-        await this.$nextTick()
-        const endereco = await this.$store.dispatch('autenticacao/iniciarSocial', provedor)
-        const { destino, redirect } = this.$route.query
-        try { sessionStorage.setItem('malf-destino-social', destino || redirect || '') } catch { /* O retorno tem destino padrão. */ }
-        window.location.assign(endereco)
-      } catch (erro) {
-        this.erroSocial = erro.message || 'Não foi possível iniciar a autenticação.'
-        this.provedorPendente = ''
-      }
-    },
     limparErro(campo) {
       this.$delete(this.erros, campo)
       this.$delete(this.erros, 'formulario')
@@ -218,56 +173,6 @@ export default {
   color: #962626;
   font-size: 13px;
   margin-top: 4px;
-}
-
-.separador-social {
-  display: flex;
-  align-items: center;
-}
-
-.separador-social::before,
-.separador-social::after {
-  content: '';
-  flex: 1;
-  border-top: 1px solid var(--cor-borda);
-}
-
-.separador-social::before {
-  margin-right: 12px;
-}
-
-.separador-social::after {
-  margin-left: 12px;
-}
-
-.acesso-social {
-  position: relative;
-  width: 100%;
-  min-height: 44px;
-  padding-inline: 38px;
-}
-
-.acesso-social:disabled {
-  border-color: var(--cor-borda);
-  cursor: not-allowed;
-}
-
-.acesso-social-logotipo {
-  position: absolute;
-  left: 12px;
-  width: 20px;
-  height: 20px;
-  overflow: hidden;
-  background: #fff;
-}
-
-.acesso-social-logotipo img {
-  display: block;
-  object-fit: contain;
-}
-
-.acesso-social-logotipo--apple img {
-  transform: scale(2.15);
 }
 
 .demonstracao-acesso summary {

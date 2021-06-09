@@ -11,6 +11,7 @@ import { criarModuloProdutos } from '@/modulos/produtos/estado/produtos'
 import { criarModuloUsuarios } from '@/modulos/usuarios/estado/usuarios'
 import { criarModuloFretes } from '@/modulos/frete/estado/fretes'
 import { criarModuloAdministracao } from '@/modulos/administracao/estado/administracao'
+import { criarModuloPosVenda } from '@/modulos/pos-venda/estado/pos-venda'
 import { AMBIENTE } from '../configuracao/ambiente'
 import { criarServicosLoja } from '../configuracao/servicos'
 
@@ -65,6 +66,7 @@ export function criarEstadoGlobal({
       usuarios: criarModuloUsuarios(servicos.usuarios, servicos.enderecos),
       fretes: criarModuloFretes(servicos.fretes),
       administracao: criarModuloAdministracao(servicos),
+      posVenda: criarModuloPosVenda(servicos.posVenda),
     },
     mutations: {
       definirErroCarregamentoRota(estado, erro) {

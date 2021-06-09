@@ -10,6 +10,17 @@ const TIPOS_EMAIL = Object.freeze({
   RASTREAMENTO: "rastreamento-disponivel",
 });
 
+const EMAILS_POS_VENDA = Object.freeze({
+  solicitada: "pos-venda-solicitada",
+  aprovada: "pos-venda-aprovada",
+  recusada: "pos-venda-recusada",
+  "aguardando-postagem": "pos-venda-postagem",
+  recebida: "pos-venda-recebida",
+  reembolsada: "pos-venda-reembolsada",
+  "substituicao-enviada": "pos-venda-substituicao-enviada",
+  concluida: "pos-venda-concluida",
+});
+
 const SEGURANCA = "Se você não fez essa solicitação, pode ignorar esta mensagem.";
 const ENTRAR = "/entrar";
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -62,6 +73,33 @@ const MENSAGENS = {
   },
 };
 
+const MENSAGENS_POS_VENDA = {
+  [EMAILS_POS_VENDA.solicitada]: [
+    "Solicitação recebida", "Recebemos sua solicitação de troca ou devolução. Você pode acompanhar a análise na sua conta.",
+  ],
+  [EMAILS_POS_VENDA.aprovada]: [
+    "Solicitação aprovada", "Sua solicitação foi aprovada. Confira os próximos passos na sua conta.",
+  ],
+  [EMAILS_POS_VENDA.recusada]: [
+    "Resultado da análise", "Sua solicitação foi recusada. Consulte o motivo registrado na sua conta.",
+  ],
+  [EMAILS_POS_VENDA["aguardando-postagem"]]: [
+    "Instruções de devolução disponíveis", "As instruções para devolver a mercadoria já estão disponíveis na sua conta.",
+  ],
+  [EMAILS_POS_VENDA.recebida]: [
+    "Mercadoria recebida", "Recebemos sua mercadoria. A próxima atualização estará disponível na sua conta.",
+  ],
+  [EMAILS_POS_VENDA.reembolsada]: [
+    "Reembolso confirmado", "O provedor de pagamento confirmou o reembolso. Consulte o valor e os detalhes na sua conta.",
+  ],
+  [EMAILS_POS_VENDA["substituicao-enviada"]]: [
+    "Produto de substituição enviado", "A substituição foi postada. Acesse sua conta para consultar o rastreamento.",
+  ],
+  [EMAILS_POS_VENDA.concluida]: [
+    "Solicitação concluída", "Sua solicitação foi concluída. O histórico continua disponível na sua conta.",
+  ],
+};
+
 const ENTIDADES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escapar = (valor) => String(valor).replace(/[&<>"']/g, (simbolo) => ENTIDADES[simbolo]);
 
@@ -87,13 +125,19 @@ function montarHtml({ titulo, saudacao, corpo, botao, url, linhas, rodape }) {
 </td></tr></table></body></html>`;
 }
 
-function criarModeloEmail(origem, tipo, { destinatario, nome, id, numero, totalCentavos, rastreamento, codigo }) {
-  const { titulo, assunto = titulo + " | MALF", corpo, botao, rota, mostrarTotal, mostrarRastreamento, rodape = "Mensagem transacional da MALF." } = MENSAGENS[tipo];
-  const url = origem + "/#" + (rota || "/conta/pedidos/" + encodeURIComponent(id)) +
+function criarModeloEmail(origem, tipo, { destinatario, nome, id, numero, totalCentavos, rastreamento, codigo, solicitacaoId }) {
+  const posVenda = MENSAGENS_POS_VENDA[tipo];
+  const mensagem = posVenda
+    ? { titulo: posVenda[0], corpo: posVenda[1], botao: "Ver minha solicitação" }
+    : MENSAGENS[tipo];
+  const { titulo, assunto = titulo + " | MALF", corpo, botao, rota, mostrarTotal, mostrarRastreamento, rodape = "Mensagem transacional da MALF." } = mensagem;
+  const destino = posVenda ? "/conta/pos-venda/" + encodeURIComponent(solicitacaoId) : "/conta/pedidos/" + encodeURIComponent(id);
+  const url = origem + "/#" + (rota || destino) +
     (codigo && [TIPOS_EMAIL.VERIFICACAO, TIPOS_EMAIL.RECUPERACAO].includes(tipo) ? "?codigo=" + encodeURIComponent(codigo) : "");
   const saudacao = nome ? "Olá, " + nome + "." : "Olá.";
   const linhas = [];
   if (!rota) linhas.push(["Pedido", numero]);
+  if (posVenda) linhas.push(["Solicitação", solicitacaoId]);
   if (mostrarTotal) linhas.push(["Total", BRL.format(totalCentavos / 100)]);
   if (mostrarRastreamento) linhas.push(["Rastreamento", rastreamento]);
   const detalhes = linhas.map(([rotulo, valor]) => rotulo + ": " + valor).join("\n");
@@ -101,4 +145,4 @@ function criarModeloEmail(origem, tipo, { destinatario, nome, id, numero, totalC
   return { destinatario, assunto, texto, html: montarHtml({ titulo, saudacao, corpo, botao, url, linhas, rodape }) };
 }
 
-module.exports = { criarModeloEmail, TIPOS_EMAIL };
+module.exports = { criarModeloEmail, TIPOS_EMAIL, EMAILS_POS_VENDA };

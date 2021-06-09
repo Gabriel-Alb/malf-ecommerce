@@ -93,6 +93,9 @@ module.exports = (definir) => {
     navegadorHash: { type: Tipos.CHAR(64), allowNull: false },
     nonceHash: { type: Tipos.CHAR(64), allowNull: false },
     verificadorPkceCifrado: { type: Tipos.TEXT },
+    contextoVinculo: { type: Tipos.JSONB },
+    retornoHash: { type: Tipos.CHAR(64) },
+    retornoCifrado: { type: Tipos.TEXT },
     expiraEm: { type: Tipos.DATE, allowNull: false },
     consumidoEm: { type: Tipos.DATE },
   });

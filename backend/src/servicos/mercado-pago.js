@@ -175,6 +175,9 @@ function criarMercadoPago(configuracao, transporte) {
     buscarPreferencias: (ref) => buscar("/checkout/preferences/search", ref, 2),
     consultarPagamento: (id) =>
       enviarPagamento("GET", "/v1/payments/" + encodeURIComponent(id)),
+    consultarReembolso: (pagamentoId, reembolsoId) =>
+      enviarPagamento("GET", "/v1/payments/" + encodeURIComponent(pagamentoId) +
+        "/refunds/" + encodeURIComponent(reembolsoId)),
     buscarPagamentos: (ref, limite, deslocamento) =>
       buscar("/v1/payments/search", ref, limite, deslocamento),
     consultarOrdem: (id) =>
