@@ -2,15 +2,36 @@
   "name": "malf-ecommerce",
   "version": "1.0.0",
   "private": true,
+  "engines": { "node": "14.15.4", "npm": "6.14.10" },
   "scripts": {
     "dev": "vue-cli-service serve",
-    "build": "vue-cli-service build"
+    "build": "vue-cli-service build",
+    "preview": "http-server dist -a 127.0.0.1 -p 8081 -c-1",
+    "lint": "eslint --ext .js,.vue src testes",
+    "test": "jest --runInBand"
   },
   "dependencies": {
-    "vue": "2.6.12"
+    "vue": "2.6.12",
+    "vue-router": "3.5.1",
+    "vuex": "3.6.2"
   },
   "devDependencies": {
+    "@babel/plugin-transform-modules-commonjs": "7.12.13",
     "@vue/cli-service": "4.5.11",
-    "vue-template-compiler": "2.6.12"
-  }
+    "autoprefixer": "9.8.6",
+    "eslint": "7.19.0",
+    "eslint-plugin-vue": "7.5.0",
+    "http-server": "0.12.3",
+    "jest": "26.6.3",
+    "postcss": "7.0.32",
+    "tailwindcss": "npm:@tailwindcss/postcss7-compat@2.0.2",
+    "vue-template-compiler": "2.6.12",
+    "webpack": "4.46.0"
+  },
+  "browserslist": [
+    "Chrome >= 88",
+    "Edge >= 88",
+    "Firefox >= 85",
+    "Safari >= 14"
+  ]
 }
